@@ -1,7 +1,7 @@
 -- Copyright 2026
 -- SPDX-License-Identifier: Apache-2.0
--- Kernels as code, written by hand where a compiler for DTK would write them, in the instructions of `Insn`: none of
--- it is the output of DTK's compiler. Every wave runs the same code. `s[0]` holds the wave and `v[0]` of a lane the
+-- Kernels as code, written by hand in the way a compiler for DTK might write them, in the instructions of `Insn`: none
+-- of it is the output of DTK's compiler. Every wave runs the same code. `s[0]` holds the wave and `v[0]` of a lane the
 -- lane, as a launch makes them (`State.entry`). A place is counted in bytes, as the instructions take it: four to a
 -- word. What one wave goes on with alone stands behind a conditional branch on `s[0]`, and what its lane 0 does alone
 -- behind a cut of EXEC. `Compiled` runs them, and finds that they leave what the kernels leave.
@@ -10,7 +10,7 @@ use Dcu.Base.Event.{Atom.{add as atom-add}, Scope.{system}, Space.{lds, vm}}
 use Dcu.Base.Prog.{Work}
 use Dcu.Exec.Interp.{run}
 use Dcu.Insn.Insn.{
-  Cmp.{eq}, Cond.{scc1}, Dst.{sgpr}, Insn, Insn.{
+  Cmp.{eq, lt}, Cond.{scc1}, Dst.{sgpr}, Insn, Insn.{
     s-and-saveexec, s-barrier, s-branch, s-cbranch, s-cmp, s-endpgm, s-fence, s-mov-b32, v-alu, v-atomic, v-load-dword,
     v-mov-b32, v-store-dword,
   },
@@ -165,6 +165,103 @@ fetch-code out = [
   v-alu lshl 4 (vreg 4) (same (k 2)),
   v-alu add 4 (vreg 4) (same (k (4 * out))),
   v-mov-b32 5 (same zero),
+  v-store-dword vm 4 0 (vreg 3),
+  s-fence system,
+  s-endpgm ]
+
+-- `least`: the atomic, the barrier, and then the wave whose number is less than 1 alone goes on, and writes the word
+-- to `out`. The other jumps past everything to the end of the kernel.
+unfoldable pub least-code : (out : Nat) → List Insn
+least-code out = [
+  v-mov-b32 0 (same zero),
+  v-mov-b32 1 (same zero),
+  v-mov-b32 2 (same one),
+  v-atomic 3 lds 0 0 atom-add (vreg 2),
+  s-barrier,
+  s-cmp lt (sreg 0) (k 1),
+  s-cbranch scc1 8,
+  s-branch 15,
+  v-mov-b32 0 (same zero),
+  v-mov-b32 1 (same zero),
+  v-load-dword 4 lds 0 0,
+  v-mov-b32 5 (same (k (4 * out))),
+  v-mov-b32 6 (same zero),
+  v-store-dword vm 5 0 (vreg 4),
+  s-fence system,
+  s-endpgm ]
+
+-- `twice`: `v[0] v[1]` make the wave's own place in the share, in bytes, `4 * w`, and `v[4]` holds the number it writes
+-- there. Past the first barrier, `v[2] v[3]` make the other wave's place, `4 - 4 * w`, and `v[4]` takes its word;
+-- `v[0] v[1]` become the place `2 + w`, and `v[4]` goes there. Past the second barrier the wave 0 alone goes on:
+-- `v[4]` takes the word at 2 of the share, that `v[2] v[3]` name, and `v[5]` the word at 3, and they go to `out` and
+-- `out + 1`. The wave 1 jumps to the end of the kernel.
+unfoldable pub twice-code : (out : Nat) → List Insn
+twice-code out = [
+  v-mov-b32 0 (same (sreg 0)),
+  v-mov-b32 1 (same zero),
+  v-alu lshl 0 (vreg 0) (same (k 2)),
+  v-mov-b32 4 (same (sreg 0)),
+  v-store-dword lds 0 0 (vreg 4),
+  s-barrier,
+  v-mov-b32 2 (same (k 4)),
+  v-alu sub 2 (vreg 2) (vreg 0),
+  v-mov-b32 3 (same zero),
+  v-load-dword 4 lds 2 0,
+  v-alu add 0 (vreg 0) (same (k 8)),
+  v-store-dword lds 0 0 (vreg 4),
+  s-barrier,
+  s-cmp eq (sreg 0) zero,
+  s-cbranch scc1 16,
+  s-branch 29,
+  v-mov-b32 0 (same zero),
+  v-mov-b32 1 (same zero),
+  v-mov-b32 2 (same (k 8)),
+  v-mov-b32 3 (same zero),
+  v-load-dword 4 lds 2 0,
+  v-alu add 2 (vreg 2) (same (k 4)),
+  v-load-dword 5 lds 2 0,
+  v-mov-b32 6 (same (k (4 * out))),
+  v-mov-b32 7 (same zero),
+  v-store-dword vm 6 0 (vreg 4),
+  v-alu add 6 (vreg 6) (same (k 4)),
+  v-store-dword vm 6 0 (vreg 5),
+  s-fence system,
+  s-endpgm ]
+
+-- `offset`: the atomic is at the place `v[0] v[1]` names, 0, past the offset of the instruction, 4 bytes: the word at
+-- 1 of the share. Past the barrier the wave 0 alone goes on, and `v[4]` and `v[5]` take the words at 0 and at 1 to
+-- `out` and `out + 1`. The wave 1 jumps to the end of the kernel.
+unfoldable pub offset-code : (out : Nat) → List Insn
+offset-code out = [
+  v-mov-b32 0 (same zero),
+  v-mov-b32 1 (same zero),
+  v-mov-b32 2 (same one),
+  v-atomic 3 lds 0 4 atom-add (vreg 2),
+  s-barrier,
+  s-cmp eq (sreg 0) zero,
+  s-cbranch scc1 8,
+  s-branch 17,
+  v-load-dword 4 lds 0 0,
+  v-alu add 0 (vreg 0) (same (k 4)),
+  v-load-dword 5 lds 0 0,
+  v-mov-b32 6 (same (k (4 * out))),
+  v-mov-b32 7 (same zero),
+  v-store-dword vm 6 0 (vreg 4),
+  v-alu add 6 (vreg 6) (same (k 4)),
+  v-store-dword vm 6 0 (vreg 5),
+  s-fence system,
+  s-endpgm ]
+
+-- `own`, for the lanes 0 and 1 of the one wave: `v[1] v[2]` make the place of the word 0. Each lane writes its number
+-- there, each reads it into `v[3]`, and `v[4]` makes the place of the word `1 + lane`, where each writes what it read.
+unfoldable pub own-code : List Insn
+own-code = [
+  v-mov-b32 1 (same zero),
+  v-mov-b32 2 (same zero),
+  v-store-dword vm 1 0 (vreg 0),
+  v-load-dword 3 vm 1 0,
+  v-alu lshl 4 (vreg 0) (same (k 2)),
+  v-alu add 4 (vreg 4) (same (k 4)),
   v-store-dword vm 4 0 (vreg 3),
   s-fence system,
   s-endpgm ]

@@ -23,11 +23,12 @@ mod _ {A : Type 0} ⦃eq : DecidableEq A⦄ where
 
   -- What the request `e` of `a` takes from `s`, and what the memory is then.
   unfoldable pub i-ask : (L : Launch A) (a : A) (e : Event) (s : IState A) → Option (Answer e × IState A)
-  i-ask L a (load l sp x) s = some (get (words sp s.mem) x, s)
-  i-ask L a (store l sp x v) s = some (tt, record s { mem = put sp x v s.mem })
+  -- In the share, the wave addresses that of its own work-group (`L.group a`), and no other.
+  i-ask L a (load l sp x) s = some (get (words (L.group a) sp s.mem) x, s)
+  i-ask L a (store l sp x v) s = some (tt, record s { mem = put (L.group a) sp x v s.mem })
   i-ask L a (rmw l sp x op) s =
-    let old = get (words sp s.mem) x in
-    some (old, record s { mem = put sp x (applied op old) s.mem })
+    let old = get (words (L.group a) sp s.mem) x in
+    some (old, record s { mem = put (L.group a) sp x (applied op old) s.mem })
   i-ask L a (fence scope) s = some (tt, s)
   i-ask L a (arrive k) s =
     if get s.barrier.passed a == k then some (tt, i-came L a k s (knock L a k s.barrier)) else none

@@ -20,7 +20,7 @@ This repository contains several major artifacts:
 | [`rattle/`](rattle/README.md) | The Rattle language: its compiler, program logic, standard library and examples |
 | [`antt/`](antt/README.md) | AnTT, the dependent type theory and proof assistant in which contracts and proofs are written |
 | [`x86-model/`](x86-model/README.md) | A formal model of x86 processors and Linux processes, in both Lean and AnTT |
-| [`gpu-model/`](gpu-model/README.md) | A formal model of a Hygon DCU compute device, in AnTT, with kernels checked and proved against it. Not part of Anthropic's release |
+| [`gpu-model/`](gpu-model/README.md) | A formal model of a GPU compute device, in AnTT, written with a Hygon DCU in mind and not compared with any Hygon document or device, with kernels checked and proved against it. Not part of Anthropic's release |
 
 ## Overview
 

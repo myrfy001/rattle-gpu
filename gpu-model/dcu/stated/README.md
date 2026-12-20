@@ -68,7 +68,7 @@ Each lane's address is `4 * (a + 64 * w + l)` in bytes, as `vadd-addr2` and `vad
 ## 3. The two memories
 
 A kernel with no race leaves the same words on the interleaving memory and on the memory with scopes; and the memory
-with scopes is the weaker of the two, as a device is weaker than the order of the turns.
+with scopes is meant to be the weaker of the two, as a device is weaker than the order of the turns.
 
 ### `vadd-code-64-alike`
 
@@ -92,13 +92,17 @@ nothing of two memories.
 interleaving one leaves, the memory with scopes leaves too.
 
 **Why believed.** The memory with scopes may answer a read by a write of another lane that has made its way to it
-(`sighted`, `logged`), and shows everything at a fence or a barrier. So it can do whatever the interleaving memory
-does. `Examples.Checked` finds it so for each kernel of the examples, each against the same list of words on both
-memories.
+(`sighted`, `logged`), and shows everything at a fence or a barrier. So it ought to be able to do whatever the
+interleaving memory does. `Examples.Checked` and `Examples.Compiled` find it so for each kernel of the examples, at
+the launches of the claims: every line of words the interleaving memory leaves, the memory with scopes leaves too.
+That was false three times, each found by computation and changed
+([`../CLAIM.md`, section 5](../CLAIM.md#what-the-validation-found)); a fourth way in which the memory is too strong is
+known, and left as it is ([`Places not guarded`](../CLAIM.md#places-not-guarded)).
 
 **What a proof takes.** The same induction, and a construction: for each step of a run on the interleaving memory, a
-step of a run on the memory with scopes that answers alike. The hard case is a wave's own writes, which it reads
-first; and an atomic, which shows what its wave wrote first.
+step of a run on the memory with scopes that answers alike. The hard cases are a wave's own writes, which it reads
+first; what a work-group has been shown of several lanes' writes to one place; and an atomic, which in one of its
+ways shows what its wave wrote first.
 
 **How far `Dcu` goes.** Nothing. This is the statement that would make the memory with scopes a model of a device
 rather than a model that is weak enough in the examples; until it is proved, a theorem on `Interleave` is not a

@@ -1,5 +1,5 @@
 -- Copyright 2026
 -- SPDX-License-Identifier: Apache-2.0
--- The instructions of a DCU's compute unit, and what their arithmetic does to words.
+-- An instruction set devised by hand in the style of a DCU's, and what its arithmetic does to words.
 pub mod Arith
 pub mod Insn

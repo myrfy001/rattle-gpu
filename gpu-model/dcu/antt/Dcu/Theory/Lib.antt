@@ -5,6 +5,7 @@
 -- code of any straight-line program for one lane as the program says, at every fuel, the code of a wave that cannot
 -- go on, and the code of two kernels against the kernels.
 pub mod Words
+pub mod Entry
 pub mod Interp
 pub mod Launch
 pub mod Straight

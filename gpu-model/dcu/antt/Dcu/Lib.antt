@@ -1,6 +1,7 @@
--- The formal model of a Hygon DCU compute device (the GCN wave64 instruction set that DTK's
--- compilers target), the memory it is verified against, and the proofs. `README.md` says what is
--- here and what each file claims; `../CLAIM.md` says what is checked and what is not.
+-- The formal model of a GPU compute device, written with a Hygon DCU in mind: an instruction set devised
+-- by hand in the style of GCN's, which is taken from no Hygon document and compared with none, two memories,
+-- kernels with their code, and the proofs. `README.md` says what is here and what each file claims;
+-- `../CLAIM.md` says what is checked and what is not.
 pub mod Base
 pub mod Insn
 pub mod State

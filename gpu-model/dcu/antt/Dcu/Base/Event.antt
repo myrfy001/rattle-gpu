@@ -1,7 +1,8 @@
 -- Copyright 2026
 -- SPDX-License-Identifier: Apache-2.0
--- What a wave asks of the memory of a DCU, and what each request answers. A wave is what a compute unit runs: 64
--- work-items, its lanes, in step. One request is one step of the wave: between two of its requests any other wave may run.
+-- What a wave asks of the memory of a compute device, and what each request answers. A wave is what a compute unit
+-- runs: 64 work-items, its lanes, in step. One request is one step of the wave: between two of its requests any other
+-- wave may run.
 use X86.Init.{DecidableEq, Nat, if◌then◌else◌, max, min, ofDiscrete}
 use Dcu.Base.Word.{Word, add as w-add, and as w-and, eq as w-eq, or as w-or, sub as w-sub, xor as w-xor}
 
@@ -9,7 +10,8 @@ use Dcu.Base.Word.{Word, add as w-add, and as w-and, eq as w-eq, or as w-or, sub
 pub data Space : Type 0 where
   -- Device memory, which every work-group shares.
   vm : Space
-  -- The local data share of the wave's work-group.
+  -- The local data share of the wave's work-group. A wave addresses that of its own work-group alone: what another
+  -- work-group wrote to its share is not to be read.
   lds : Space
 
 instance abbrev pub eqSpace : DecidableEq Space
@@ -46,6 +48,7 @@ pub data Event : Type 0 where
   -- Lane `l` writes `v` to the word at `x`. Its wave reads it from now; the others as a fence or a barrier shows it.
   store : (l : Nat) (s : Space) (x : Nat) (v : Word) → Event
   -- Lane `l` changes the word at `x` as `op` says, at once and for every wave: no two of them see another old value.
+  -- Whether it first shows what its wave wrote is for the memory to say.
   rmw : (l : Nat) (s : Space) (x : Nat) (op : Atom) → Event
   -- Shows what this wave wrote: to its work-group, or to every wave.
   fence : (scope : Scope) → Event

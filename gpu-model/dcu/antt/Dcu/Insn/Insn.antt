@@ -1,10 +1,11 @@
 -- Copyright 2026
 -- SPDX-License-Identifier: Apache-2.0
--- The instructions of a DCU's compute unit that the kernels of the model are written in: the scalar ones, which the
--- wave runs once, and the vector ones, which it runs for each lane that EXEC marks active. They are the GCN
--- instructions that a compiler for DTK makes of an integer kernel, as far as words go: nothing of floating point, each
--- instruction in the one form a kernel needs, and a branch to the instruction of an index, where the instruction jumps
--- by a count of words that the compiler counts from its label. `Exec` gives each its meaning, as requests of the memory.
+-- The instructions that the kernels of the model are written in: the scalar ones, which the wave runs once, and the
+-- vector ones, which it runs for each lane that EXEC marks active. They were devised by hand in the style of the GCN
+-- instructions, as public descriptions give them, for an integer kernel as far as words go: none was taken from a
+-- Hygon document, and none was compared with one or with a device. Nothing of floating point, each instruction in the
+-- one form a kernel needs, and a branch to the instruction of an index, where the instruction jumps by a count of words
+-- that a compiler counts from its label. `Exec` gives each its meaning, as requests of the memory.
 use X86.Init.{Bool, Nat}
 use Dcu.Base.Event.{Atom, Scope, Space}
 use Dcu.Base.Word.{Word}

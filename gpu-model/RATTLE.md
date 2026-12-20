@@ -14,7 +14,9 @@ executable for a program without foreign code. The proofs end at [a model of x86
 
 The GPU model under [`dcu/`](dcu/CLAIM.md) is the counterpart of that processor model for one compute device: an
 AnTT model of the instructions a wave runs, of two memories, and of how the waves of a launch interleave, with
-theorems that relate a code to a kernel written as an AnTT function. Between it and Rattle there is nothing:
+theorems that relate a code to a kernel written as an AnTT function. It is written with a Hygon DCU in mind, with an
+instruction set devised by hand in the style of GCN's; it has not been compared with a Hygon document or with a
+device. Between it and Rattle there is nothing:
 
 - no way to write a kernel in Rattle;
 - no compiler, verified or not, from Rattle to DCU code that anything here has looked at;
@@ -66,8 +68,9 @@ after the fact, for the code object that came out: **translation validation**.
 
 - **The specification** is the kernel function's MIR semantics, read as an AnTT function of one work-item: what the
   `i`-th lane reads, computes and writes.
-- **The code** is the code object's, read back into the instructions of `Dcu.Insn`. The instruction set was chosen to
-  be what a compiler for DTK makes of an integer kernel; what it lacks is known ([`CLAIM.md`, section 3](dcu/CLAIM.md#3-what-the-model-takes-for-granted-of-a-device)).
+- **The code** is the code object's, read back into the instructions of `Dcu.Insn`. The instruction set was devised
+  by hand in the style of GCN's, and is not known to be what a compiler for DTK makes of an integer kernel: reading
+  a code object back would show what it lacks ([`CLAIM.md`, section 3](dcu/CLAIM.md#3-what-the-model-takes-for-granted-of-a-device)).
 - **The check** is that the code is the specification: by computation where the kernel is small enough, and by a
   theorem at every place and every fuel where it can be had. For a straight-line kernel that is `Theory.Straight`.
   For a kernel with a loop it needs a rule that is not written: find an invariant, show that the code keeps it, and

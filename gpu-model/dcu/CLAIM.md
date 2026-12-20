@@ -1,14 +1,17 @@
 # What `Dcu` claims, and on what
 
-`Dcu` is a formal model of a Hygon DCU compute device, written in AnTT, with kernels that are checked and proved
-against it. The checker admits all of it: 34 modules, 364 declarations, none rejected. This page says what that
-means, what the model takes for granted of a device, and what has not been established. Read it before relying on
-anything under [`antt/`](antt/README.md).
+`Dcu` is a formal model of a GPU compute device, written in AnTT with a Hygon DCU in mind, and kernels that are checked
+and proved against it. Its instruction set was devised by hand, in the style of the GCN instruction set as public
+descriptions give it. Nothing in the model was taken from a Hygon document, and nothing in it has been compared with a
+Hygon document or with a device. The checker admits all of it: 37 modules, 554 declarations, none rejected. This page
+says what that means, what the model takes for granted of a device, and what has not been established. Read it before
+relying on anything under [`antt/`](antt/README.md).
 
 > [!WARNING]
 > Every statement here is a statement about the model. Nothing in this folder compares the model with a DCU: not
-> with Hygon's ISA or DTK documentation, and not with a device. A theorem says what the model does with a code, not
-> what a DCU does with it. The step from the model to the device is not made, and it is not begun.
+> with Hygon's ISA or DTK documentation, and not with a device. The instruction set has the names of GCN's, but what
+> each form does was chosen in writing the model. A theorem says what the model does with a code, not what a DCU does
+> with it. The step from the model to the device is not made, and it is not begun.
 
 ## 1. What a statement here means
 
@@ -16,18 +19,27 @@ anything under [`antt/`](antt/README.md).
 
 | Kind | Where | What stands behind it | What it holds for |
 |---|---|---|---|
-| Definition | `Base`, `Insn`, `State`, `Exec`, `Memory`, and the programs and kernels of `Examples` and `Theory` | Nothing. It says what the model is | — |
-| Computed claim | 97 declarations: 85 in `Examples`, 10 in `Base.Word`, 2 in `Theory` | The checker evaluates both sides of a statement that names fixed values, and finds them equal | One kernel, one launch, one memory, one fuel |
-| Theorem | the rest of `Theory` | A proof term the checker checks: `refl` for five of them | Everything its type quantifies over |
+| Definition | `Base`, `Insn`, `State`, `Exec`, `Memory`, and the kernels and programs of `Examples` | Nothing. It says what the model is | — |
+| Computed claim | 213 declarations: 97 in `Examples.Checked`, 48 in `Examples.Compiled`, 19 in `Examples.Programs`, 14 in `Examples.Measures`, 14 in `Examples.Atoms`, 9 in `Examples.Asks`, 10 in `Base.Word`, 2 in `Theory` | The checker evaluates both sides of a statement that names fixed values, and finds them equal | One kernel, one launch, one memory, one fuel |
+| Theorem | the other 132 declarations of `Theory` | A proof term the checker checks: `refl` for 41 of them | Everything its type quantifies over |
 | Stated | `stated/`: 10 declarations | A hole. The checker admits the type with `--allow-holes` and refuses it without | Nothing may use them |
 
 A **computed claim** about a launch is an exhaustive enumeration: the checker runs every order of the waves and
 every way the memory may answer, up to the fuel in the claim, and compares the words left. It is a test that covers
 every interleaving of one small launch, and nothing more.
 
-What tells a theorem from a computed claim is the statement, not the proof term. Five theorems have `refl` for their
-whole body, as computed claims do: `vadd-code-to-code`, which says of every three places that the code of `vadd` is
-the code of its program, and four lemmas of [`Theory.Straight`](antt/Dcu/Theory/Straight.antt).
+The claims are written with three measures, `within`, `alike` and `snap`, which are definitions like any other. Eight
+claims of [`Examples.Measures`](antt/Dcu/Examples/Measures.antt) hold the first two to it on words that tell them apart:
+`within [ [ 1 ] ] [ [ 2 ] ] ≡ false`, `alike [ [ 1 ] ] [ [ 1 ], [ 2 ] ] ≡ false`, and the like. A claim that `within`
+finds true would find true were `within` to answer true always; these would not, and ten mutations of
+[`tests/negative.py`](tests/negative.py) change the measures to make sure.
+
+What tells a theorem from a computed claim is the statement, not the proof term. 41 theorems have `refl` for their
+whole body, as computed claims do: `vadd-code-to-code`, which says of every three places that the code of `vadd` is the
+code of its program; four lemmas of [`Theory.Straight`](antt/Dcu/Theory/Straight.antt); 27 lemmas of
+[`Theory.Interp`](antt/Dcu/Theory/Interp.antt), 23 of which restate what an instruction form makes the wave ask and four
+of which say when a condition holds; and nine of [`Theory.Entry`](antt/Dcu/Theory/Entry.antt), which restate what the
+entry state holds.
 
 A **theorem** holds for every code, every place and every fuel that its type names. What the theorems of `Dcu` say is
 this: the interpreter runs the code of any straight-line program for one lane exactly as the program says, at every
@@ -55,7 +67,8 @@ it as a theorem (see [`stated`](stated/README.md#4-the-store-buffering-test-at-e
 What a claim does **not** say:
 
 - It is for the launch in the claim: two waves of one work-group, with the lane 0 alone at work or with the lanes 0
-  and 1. The one exception is `vadd-code-lanes-64`, which runs one wave with 64 lanes.
+  and 1; for `own` and `own-latest`, one wave with two lanes at work; for `share-apart`, `both-apart` and `held-*`,
+  two waves in a work-group each. The one exception is `vadd-code-lanes-64`, which runs one wave with 64 lanes.
 - It is for the places and the input words written in it, and for a memory that is empty elsewhere.
 - It is bounded by the fuel, which is a few steps past what the kernel needs. What the model would do with more
   steps is not asked.
@@ -79,17 +92,21 @@ here is still true of the model and may be false of the device.
 - Each instruction in the one form a kernel needs: a load of one word, a store of one word, an atomic of one word.
 - A branch goes to an instruction by its index in the code. The code is a list, and where an index names no
   instruction the wave is `stuck`.
-- Of the 25 forms, 7 are used by a theorem, 6 by computed claims only (`s-cmp`, `s-cbranch`, `s-branch`,
-  `s-and-saveexec`, `s-barrier`, `v-atomic`), and 12 by nothing: `s-alu`, `s-add-u32`, `s-addc-u32`, `s-mov-b64`,
-  `s-waitcnt`, `s-nop`, `s-load-dwordx2`, `v-add-co-u32`, `v-addc-co-u32`, `v-cmp`, `v-cndmask-b32`,
-  `v-readfirstlane-b32`. The model gives the 12 a meaning, and no claim, theorem or negative test says whether it is
-  the device's.
+- Of the 25 forms, 6 are in a program that a theorem speaks of, the code of `vadd` and of `sb`: `s-endpgm`, `s-fence`,
+  `v-alu`, `v-load-dword`, `v-mov-b32` and `v-store-dword`. 7 more are in hand-written code that only computed claims
+  run: `s-cmp`, `s-cbranch`, `s-branch`, `s-and-saveexec`, `s-barrier`, `v-atomic` and `s-mov-b32`. And 12 are in no
+  code: `s-alu`, `s-add-u32`, `s-addc-u32`, `s-mov-b64`, `s-waitcnt`, `s-nop`, `s-load-dwordx2`, `v-add-co-u32`,
+  `v-addc-co-u32`, `v-cmp`, `v-cndmask-b32`, `v-readfirstlane-b32`. Every form is restated by a lemma of
+  [`Theory.Interp`](antt/Dcu/Theory/Interp.antt), and each has a mutation in
+  [`tests/negative.py`](tests/negative.py). For the 12 that no code uses, that lemma is all that stands on the
+  meaning ([section 5](#places-not-guarded)).
 
 **What an instruction does** ([`Exec/Interp`](antt/Dcu/Exec/Interp.antt)).
 
 - A load answers when it is asked. `s_waitcnt` changes nothing. There are no caches, no latency and no scoreboards.
 - A vector instruction runs for each lane at work, the least first. Its load, store or atomic is one request a lane,
-  so between two lanes' requests of one instruction the other waves may run.
+  so between two lanes' requests of one instruction the other waves may run. Two lanes of one instruction that write
+  one word land in the order of the lanes, on the interleaving memory.
 - Registers are as many as an index names, and hold 0 until written. Scalar registers and vector registers are 32
   bits; EXEC and VCC are 64.
 - Arithmetic wraps at `2 ^ 32`.
@@ -105,26 +122,45 @@ end. The `half-*` and `lost-code-*` claims find it so, and [`Theory.Lost`](antt/
 
 **Memory** ([`Base/Event`](antt/Dcu/Base/Event.antt), [`Memory`](antt/Dcu/Memory)).
 
-- Two spaces: device memory, which every work-group shares, and the share of one work-group. No flat, scratch,
-  private or constant address space.
+- Two spaces: device memory, which every work-group shares, and the share, one for each work-group. A wave reads and
+  writes the share of its own work-group alone: what one work-group writes to its share, no wave of another
+  work-group reads, on either memory (`share-apart-*`, `held-lds-apart-*`). No flat, scratch, private or constant
+  address space.
 - Words of 32 bits. A word lies at a byte address divisible by 4 and nowhere else. An address is a number with no
   bound, every word exists, and one nothing wrote holds 0.
-- An atomic takes effect at once for every wave and answers the word it found. So it is a strong one. What a DCU's
-  relaxed atomic promises is not shown here.
+- An atomic on the interleaving memory takes effect at once for every wave and answers the word it found.
+- An atomic on the memory with scopes answers in three kinds of way. As one that first shows what its wave wrote to
+  every wave, as a fence of system scope does: that is the effect of an atomic with release at system scope, which
+  the relaxed atomic of a device does not have. As one that shows nothing of what its wave wrote, and finds the word
+  as a load of its lane would. And as one that finds a write of another lane on its way to the place. The first way
+  is kept beside the second because a write may make its way at any time, and so at that time: a kernel gets both
+  from the model, and neither alone. `atomic-may-show` and `atomic-may-hold` refuse a model with one of the first two
+  ways alone.
 - A fence shows what the wave wrote: to its work-group, or to every wave. A barrier is one request to come and one to
-  go on; it opens when every wave of the work-group has come.
-- Once every wave has ended its kernel, all that was written has landed: what a wave still held lands then, in every
-  order. The memory is shown only then.
+  go on; it opens when every wave of the work-group has come, and shows what each wave's lanes wrote to the
+  work-group.
+- Once every wave has ended its kernel, all that was written has landed: what a wave still held lands then, at each
+  place as the last word any one lane wrote there. The memory is shown only then.
 
 **How the waves run.** A step is one request of one wave, and at each step any wave may be the one to run. The model
 does not say which waves share a compute unit, or how many run at once: every order is a run. No fairness is
 assumed; a wave that is never given a turn is a run that does not end, and the `-ends` claims refuse it.
 
-**The memory with scopes** ([`Memory/Scoped`](antt/Dcu/Memory/Scoped.antt)) is written to be weak. A write is its wave's own until a
-fence or a barrier shows it; it may make its way by itself at any time or never; a reader may find another lane's
-write that has not been shown. Whether it is weak enough for a DCU is not shown: that is [`scoped-covers`, a
-hole](stated/README.md#scoped-covers). Until it is proved, a claim on `Scoped` is a claim about a model that may
-forbid what a device allows.
+**The memory with scopes** ([`Memory/Scoped`](antt/Dcu/Memory/Scoped.antt)) is written to be weak.
+
+- A write is its lane's own until a fence or a barrier shows it to its work-group, and the work-group's until a fence
+  of system scope shows it to every wave.
+- It may make its way by itself at any time or never, a lane's oldest first. A reader may find a write of another
+  lane that has not been shown; and in device memory, what another work-group has been shown.
+- A lane reads first what it wrote last to the place, then the last word that any one lane of its work-group was
+  shown there, and then what every wave has. A lane's writes to one place keep their order until they land, and it
+  does not read its own older word back where it has written the place since.
+- An atomic answers in the ways above.
+
+Whether it is weak enough for a DCU is not shown: that is [`scoped-covers`, a hole](stated/README.md#scoped-covers).
+It was found too strong three times by computation, and changed each time ([section 5](#what-the-validation-found));
+once more it is, and is left as it is ([section 5](#places-not-guarded)). Until it is proved, a claim on `Scoped` is a
+claim about a model that may forbid what a device allows.
 
 **The code of the kernels** ([`Examples/Code`](antt/Dcu/Examples/Code.antt)) was written by hand, in the way a compiler for DTK
 might write it. None of it is the output of DTK's compiler, and no verified compiler makes any of it.
@@ -135,12 +171,14 @@ What a theorem stands on, besides its proof:
 
 1. **The AnTT checker**: its kernel and its evaluator. AnTT is unverified ([`antt/README.md`](../../antt/README.md#trusted-base)).
 2. **The native arithmetic on `ℕ`** (`native-extensions: ["nat"]` in the project file). The checker answered with
-   native code in the checks of about 1,300 kernel items of `Dcu` and of what it reaches. That code is trusted.
+   native code in the checks of 1,593 kernel items of `Dcu` and of what it reaches. That code is trusted.
 3. **The `X86` base library** (`X86.Init`, `X86.Base.Table`, `X86.Std`), mounted from `x86-model/`. `Dcu` uses its
    lists, tables and numbers. It does not use the x86 processor model.
 4. **The definitions of the model.** Nothing checks them against a device.
 5. **The entry-state convention and the hand-written code** of section 3.
-6. **The negative tests**, whose mutations and expected refusals were chosen by hand.
+6. **The negative tests**: 154 mutations in [`tests/negative.py`](tests/negative.py), with the refusals expected of
+   them, were chosen by the author of the claims; 16 changes in [`tests/auditprobe.py`](tests/auditprobe.py) were
+   chosen by an audit.
 
 The work was done on Windows, with a checker built from a port of AnTT to that platform. The port is in
 [`antt/`](../../antt/README.md), beside this folder in the history of this repository, and is not part of Anthropic's
@@ -150,10 +188,11 @@ not depend on it.
 ## 5. Validation
 
 ```sh
-cd gpu-model/dcu/antt && antt check --no-cache Dcu                  # 34 modules, 364 declarations admitted, none rejected
+cd gpu-model/dcu/antt && antt check --no-cache Dcu                  # 37 modules, 554 declarations admitted, none rejected
 cd gpu-model/dcu/stated && antt check --allow-holes --no-cache src  # exit 0: the ten holes
                            antt check --no-cache src                # exit 1: the same ten refused
-cd gpu-model/dcu/tests && python -I negative.py                     # 54 of 54 mutations refused
+cd gpu-model/dcu/tests && python -I negative.py                     # 154 of 154 mutations refused
+                           python -I auditprobe.py . path/to/antt    # 0 of 16 changes missed
 ```
 
 ### The negative tests
@@ -165,20 +204,28 @@ to, or a model that does not say what it seems to.
 
 | Group | Mutations | What stands on them |
 |---|---|---|
-| The code of a kernel | 8 | `*-code-to-code`, which is `refl`, then the theorems about the kernel |
-| What an instruction does, and the state | 10 | `Theory.Straight`, `Theory.Interp` |
+| The code of a kernel | 13 | `*-code-to-code`, `run-vadd-code`, `run-sb-code`, and the computed claims of the code |
+| The kernels | 12 | the computed claims of the kernels, and of their code |
+| What an instruction does | 34 | the lemmas of `Theory.Interp` that restate it, `Theory.Straight`, the computed claims of one wave's run |
 | The fuel | 1 | `straight-cut` alone |
-| The interleaving memory | 9 | the computed claims |
-| The memory with scopes | 14 | the computed claims, `Examples.Asks` |
+| The state of a wave | 11 | `Theory.Entry`, `Theory.Straight`, `Theory.Interp`, the computed claims of one wave's run |
+| The requests, and the atomics | 11 | `Examples.Atoms`, `Theory.Words`, the computed claims |
+| The interleaving memory | 11 | the computed claims |
+| The memory with scopes | 36 | the computed claims, `Examples.Asks` |
+| The words of memory | 5 | the computed claims, `Examples.Asks` |
 | How a launch runs | 6 | the computed claims |
-| The barrier, and the words | 6 | the computed claims |
+| The barrier of a work-group | 4 | the computed claims |
+| The measures of the claims | 10 | `Examples.Measures`, the computed claims |
 
-All 54 are refused where expected. They are a sample, chosen by hand after a look at what the claims covered; a
-claim that refuses all of them may still say less than it seems to.
+All 154 are refused where expected. They are a sample: each was made up by the author of the claims, after a look at
+what the claims covered. An audit made up sixteen changes of its own, and found fifteen of them noticed by nothing
+([below](#what-the-validation-found)). Each is noticed now, and [`tests/auditprobe.py`](tests/auditprobe.py) repeats
+them, in the audit's form; five of its entries are re-anchored to text that has changed since. A claim that refuses
+all 154 and all 16 may still say less than it seems to.
 
 ### What the validation found
 
-Four things, each of which changed the model or the claims.
+Six things, each of which changed the model or the claims.
 
 1. **The fuel.** A wave out of fuel is `stuck`, and so is a wave that cannot go on. Nothing said that such a wave
    had not ended its kernel; the memory took it for one only because `stuck` and `ret` happened to differ. The
@@ -198,7 +245,7 @@ Four things, each of which changed the model or the claims.
    | Scoped: a fence of work-group scope shows nothing | `wg-fence-shows` |
    | Scoped: what another work-group has been shown reaches no one | `other-group-may-see` |
    | Scoped: the memory at the end drops what was held back | `plain-scoped`, `clash-scoped`, `plain-code-scoped` |
-   | Scoped: an atomic does not show what its wave wrote first | `atomic-shows` |
+   | Scoped: an atomic does not show what its wave wrote first | `atomic-may-show` |
    | Running: `all-ended` asks whether no wave waits for good | `none-ended` |
    | Running: the memory is shown though a wave has not ended | `half-interleave-ends`, `half-interleave-shows`, `lost-code-interleave-shows` |
    | Running: `done` is always true | `half-interleave-ends`, `half-scoped-ends` |
@@ -210,10 +257,66 @@ Four things, each of which changed the model or the claims.
    `vadd` once another has landed (on each memory), are refused by the `-ends` claims and by nothing else; the
    third, a launch that stops answering once the first wave has ended, by those and by one claim more.
 
+5. **The changes of an audit.** Sixteen, made up apart from `negative.py`; fifteen were noticed by nothing. Each has
+   a claim or a lemma now, and `tests/auditprobe.py` finds none missed.
+
+   | The change | Refused now by |
+   |---|---|
+   | `within` is always true | `within-apart`, `within-more`, `within-swapped`, `alike-apart`, `alike-one-way`, `alike-other-way` |
+   | `s_cmp` compares the operands the other way round | `cmp-show`, `least-code-interleave`, `least-code-scoped` |
+   | `s_and_saveexec` does not save EXEC | `saveexec-show` |
+   | `s_barrier` does not count the phase | `barrier-show`, `twice-code-scoped`, `twice-code-ends` |
+   | `v_atomic` ignores the offset | `atomic-lanes-at`, `offset-code-interleave`, `offset-code-scoped` |
+   | An atomic `sub` adds | `atoms-interleave`, `atoms-scoped`, `sub-takes`, `minus-borrows` |
+   | Atomic `min` and `max` are swapped | `atoms-interleave`, `atoms-scoped`, `min-takes`, `max-takes` |
+   | SCC is set when the wave enters | `entry-scc` |
+   | EXEC is 1 when the wave enters, every lane still at work | `entry-exec`, `entry-marked` |
+   | The store buffer is kept per wave, not per lane | `own-scoped` |
+   | An atomic does not see other lanes' writes on their way | `atomic-way-may-show` |
+   | A write that makes its way is shown to every wave, whatever its work-group | `sighting-may-see`, `sighting-stays` |
+   | Other lanes of the same wave do not see a lane's write | `own-scoped` |
+   | A lane reads what its work-group was shown before its own buffer | `in-turn-scoped`, `own-latest-scoped` |
+   | A lane's held writes are no longer first in, first seen | `latest-scoped`, `in-turn-scoped`, `lds-sum-scoped`, `lds-racy-scoped` |
+   | `snap` reads the share, not device memory | `snap-words`, `plain-code-scoped`, `own-code-interleave` |
+
+6. **Three ways the memory with scopes was too strong**, found by computation while the audit's changes were being
+   refused. Each is pinned by a kernel and its claims.
+
+   - The share was one table for every work-group: a wave of one work-group read what another wrote to its share.
+     There is a share for each now (`share-apart-*`, `both-apart-*`, `held-lds-apart-*`).
+   - A lane's writes to one place did not keep their order: what it wrote last could land first, and a reader of the
+     same wave could find its older word after finding its newer. They keep it now (`latest`, `in-turn`).
+   - What a work-group had been shown of two lanes' writes to one place landed in one order only, and a reader saw
+     one word only. So `scoped-covers` was false. Of two waves that write one word, come to a barrier and read it,
+     the interleaving memory left the word as 1 or 2 with what the wave 0 read, `[ 1, 1 ]` among its lines; the
+     memory with scopes left `[ 1, 2 ]` and `[ 2, 2 ]` only: the wave 0 could not read its own write and have it
+     land last. Each lane's last word may land now, and may be read (`clash-read`).
+
+### Places not guarded
+
+These are known, and nothing in the tree refuses a change that makes them worse or better.
+
+- **The 12 instruction forms that no code uses.** What each does is restated by a lemma of `Theory.Interp`, and by
+  nothing else: a mutation of `s_waitcnt` or of `s_nop` is refused by that lemma alone. A change to the interpreter
+  and to its lemma together is refused by nothing.
+- **A lane reads the word its work-group was shown, and not what another work-group has put at the place since.**
+  After a write to a place has been shown to its work-group and to no one else, a wave of another work-group may
+  change the place, by an atomic or by a write that it shows to every wave. The lanes of the first work-group keep
+  reading their work-group's word, and never the other's; and when their work-group's word is shown to every wave,
+  it lands last. Found by computation for the atomic, on a state made by hand; those claims are not in the tree, and
+  the case of a plain write was not computed. A device may show the other reading and the other landing, so here the
+  model forbids what a device allows.
+- **Two lanes' writes to one word in one instruction** land in the order of the lanes on the interleaving memory. A
+  device may land them either way.
+- **Every larger fuel** shows the same words, by the way `levels` is written and not by a lemma.
+- **The negative tests** are 154 mutations of the author's and 16 of an audit's, not every change that could be
+  made.
+
 ## 6. What is not established
 
 - **That a DCU is as the model says.** Not the instruction meanings, not the memory, not the entry state, not that
-  a kernel's writes have landed when it ends.
+  a kernel's writes have landed when it ends. Which chip and which documents would be the specification has not been
+  decided.
 - **That the memory with scopes covers what a DCU may do** (`scoped-covers`), or that the interleaving memory and it
   leave the same words for a kernel with no race (`vadd-code-64-alike`).
 - **That the code of `lds-sum`, `count` and their races is the kernel**, at any place but those of the claims. What it
