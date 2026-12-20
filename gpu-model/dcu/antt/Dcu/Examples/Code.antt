@@ -1,0 +1,174 @@
+-- Copyright 2026
+-- SPDX-License-Identifier: Apache-2.0
+-- Kernels as code, written by hand where a compiler for DTK would write them, in the instructions of `Insn`: none of
+-- it is the output of DTK's compiler. Every wave runs the same code. `s[0]` holds the wave and `v[0]` of a lane the
+-- lane, as a launch makes them (`State.entry`). A place is counted in bytes, as the instructions take it: four to a
+-- word. What one wave goes on with alone stands behind a conditional branch on `s[0]`, and what its lane 0 does alone
+-- behind a cut of EXEC. `Compiled` runs them, and finds that they leave what the kernels leave.
+use X86.Init.{List, Nat, [], mulNat, subNat, ◌*◌, ◌-◌, ◌∷◌}
+use Dcu.Base.Event.{Atom.{add as atom-add}, Scope.{system}, Space.{lds, vm}}
+use Dcu.Base.Prog.{Work}
+use Dcu.Exec.Interp.{run}
+use Dcu.Insn.Insn.{
+  Cmp.{eq}, Cond.{scc1}, Dst.{sgpr}, Insn, Insn.{
+    s-and-saveexec, s-barrier, s-branch, s-cbranch, s-cmp, s-endpgm, s-fence, s-mov-b32, v-alu, v-atomic, v-load-dword,
+    v-mov-b32, v-store-dword,
+  },
+  Op.{add, lshl, mul, sub}, Src.{k, one, sreg, zero}, Src64.{spair}, VSrc.{same, vreg},
+}
+use Dcu.State.State.{entry}
+
+-- `vadd` for the lanes at work of each wave. `a`, `b` and `c` are the words of device memory at which the arrays
+-- start: the lane `l` of the wave `w` adds the word at `a + 64 * w + l` to the one at `b + 64 * w + l`, and puts the
+-- sum at `c + 64 * w + l`. `v[1]` makes the place of a word, in bytes.
+unfoldable pub vadd-code : (a b c : Nat) → List Insn
+vadd-code a b c = [
+  v-mov-b32 1 (same (sreg 0)),
+  v-alu mul 1 (vreg 1) (same (k 64)),
+  v-alu add 1 (vreg 1) (vreg 0),
+  v-alu add 1 (vreg 1) (same (k a)),
+  v-alu lshl 1 (vreg 1) (same (k 2)),
+  v-mov-b32 2 (same zero),
+  v-load-dword 3 vm 1 0,
+  v-alu add 4 (vreg 1) (same (k (4 * (b - a)))),
+  v-load-dword 5 vm 4 0,
+  v-alu add 5 (vreg 3) (vreg 5),
+  v-alu add 6 (vreg 1) (same (k (4 * (c - a)))),
+  v-store-dword vm 6 0 (vreg 5),
+  s-fence system,
+  s-endpgm ]
+
+-- The store-buffering test for lane 0 of each wave, which writes 1 to the word at `w`, reads the word at `1 - w`, and
+-- writes what it read to the word at `2 + w`. `v[0]` makes the wave's place, in bytes.
+unfoldable pub sb-code : List Insn
+sb-code = [
+  v-mov-b32 0 (same (sreg 0)),
+  v-alu lshl 0 (vreg 0) (same (k 2)),
+  v-mov-b32 1 (same zero),
+  v-mov-b32 2 (same one),
+  v-store-dword vm 0 0 (vreg 2),
+  v-mov-b32 3 (same (k 4)),
+  v-alu sub 3 (vreg 3) (vreg 0),
+  v-load-dword 3 vm 3 0,
+  v-alu add 4 (vreg 0) (same (k 8)),
+  v-store-dword vm 4 0 (vreg 3),
+  s-fence system,
+  s-endpgm ]
+
+-- `lds-sum` for the waves 0 and 1, with one lane at work: each brings the word at `src` of device memory to the word
+-- at `64 * w` of the share, and both come to the barrier. Then wave 0 alone goes on: EXEC is cut to its lane 0, which
+-- adds the words at 0 and 64 of the share into the one at 63, and writes the sum to `out`.
+unfoldable pub lds-sum-code : (src out : Nat) → List Insn
+lds-sum-code src out = [
+  v-mov-b32 1 (vreg 0),
+  v-mov-b32 0 (same (sreg 0)),
+  v-alu lshl 0 (vreg 0) (same (k 6)),
+  v-alu add 0 (vreg 0) (vreg 1),
+  v-alu lshl 0 (vreg 0) (same (k 2)),
+  v-alu add 2 (vreg 1) (same (k src)),
+  v-alu lshl 2 (vreg 2) (same (k 2)),
+  v-mov-b32 1 (same zero),
+  v-load-dword 4 vm 2 0,
+  v-store-dword lds 0 0 (vreg 4),
+  s-barrier,
+  s-cmp eq (sreg 0) zero,
+  s-cbranch scc1 14,
+  s-branch 35,
+  s-mov-b32 (sgpr 2) one,
+  s-mov-b32 (sgpr 3) zero,
+  s-and-saveexec 4 (spair 2),
+  v-mov-b32 5 (same (k 252)),
+  v-mov-b32 6 (same zero),
+  v-mov-b32 8 (same zero),
+  v-mov-b32 9 (same zero),
+  v-load-dword 10 lds 8 0,
+  v-load-dword 7 lds 5 0,
+  v-alu add 7 (vreg 7) (vreg 10),
+  v-store-dword lds 5 0 (vreg 7),
+  v-alu add 8 (vreg 8) (same (k 256)),
+  v-load-dword 10 lds 8 0,
+  v-load-dword 7 lds 5 0,
+  v-alu add 7 (vreg 7) (vreg 10),
+  v-store-dword lds 5 0 (vreg 7),
+  v-load-dword 10 lds 5 0,
+  v-mov-b32 11 (same (k (4 * out))),
+  v-mov-b32 12 (same zero),
+  v-store-dword vm 11 0 (vreg 10),
+  s-fence system,
+  s-endpgm ]
+
+-- Lane 0 of each wave adds 1 to the word at 0 of the share, as an atomic, and both come to the barrier. Then wave 0
+-- alone goes on, and writes the word to `out` of device memory.
+unfoldable pub count-code : (out : Nat) → List Insn
+count-code out = [
+  v-mov-b32 0 (same zero),
+  v-mov-b32 1 (same zero),
+  v-mov-b32 2 (same one),
+  v-atomic 3 lds 0 0 atom-add (vreg 2),
+  s-barrier,
+  s-cmp eq (sreg 0) zero,
+  s-cbranch scc1 8,
+  s-branch 15,
+  v-mov-b32 0 (same zero),
+  v-mov-b32 1 (same zero),
+  v-load-dword 4 lds 0 0,
+  v-mov-b32 5 (same (k (4 * out))),
+  v-mov-b32 6 (same zero),
+  v-store-dword vm 5 0 (vreg 4),
+  s-fence system,
+  s-endpgm ]
+
+-- The same without the barrier: wave 0 may read the word before wave 1 has added to it, or after. A race.
+unfoldable pub count-racy-code : (out : Nat) → List Insn
+count-racy-code out = [
+  v-mov-b32 0 (same zero),
+  v-mov-b32 1 (same zero),
+  v-mov-b32 2 (same one),
+  v-atomic 3 lds 0 0 atom-add (vreg 2),
+  s-cmp eq (sreg 0) zero,
+  s-cbranch scc1 7,
+  s-branch 14,
+  v-mov-b32 0 (same zero),
+  v-mov-b32 1 (same zero),
+  v-load-dword 4 lds 0 0,
+  v-mov-b32 5 (same (k (4 * out))),
+  v-mov-b32 6 (same zero),
+  v-store-dword vm 5 0 (vreg 4),
+  s-fence system,
+  s-endpgm ]
+
+-- A load whose address names no word: the byte 1, where none lies. The wave can go no further: `Theory.Lost` shows
+-- that its run is stuck from that load on, at every fuel.
+unfoldable pub lost-code : List Insn
+lost-code = [
+  v-mov-b32 1 (same one),
+  v-load-dword 2 vm 1 0,
+  s-endpgm ]
+
+-- `plain`: 1 to the word at 0 of device memory, and the end of the kernel. No fence shows what was written.
+unfoldable pub plain-code : List Insn
+plain-code = [
+  v-mov-b32 1 (same one),
+  v-mov-b32 2 (same zero),
+  v-mov-b32 3 (same zero),
+  v-store-dword vm 3 0 (vreg 1),
+  s-endpgm ]
+
+-- `fetch`: the atomic leaves the word that was there in `v[3]`; `v[4]` makes the place of the word `out + w`, in bytes.
+unfoldable pub fetch-code : (out : Nat) → List Insn
+fetch-code out = [
+  v-mov-b32 0 (same zero),
+  v-mov-b32 1 (same zero),
+  v-mov-b32 2 (same one),
+  v-atomic 3 lds 0 0 atom-add (vreg 2),
+  v-mov-b32 4 (same (sreg 0)),
+  v-alu lshl 4 (vreg 4) (same (k 2)),
+  v-alu add 4 (vreg 4) (same (k (4 * out))),
+  v-mov-b32 5 (same zero),
+  v-store-dword vm 4 0 (vreg 3),
+  s-fence system,
+  s-endpgm ]
+
+-- The wave `w` of the work-group 0 running `code` with `n` lanes at work, for at most `fuel` instructions.
+unfoldable pub running : (n : Nat) → (code : List Insn) → (fuel : Nat) → Nat → Work
+running n code fuel w = run code fuel (entry w 0 n)

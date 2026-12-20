@@ -1,0 +1,103 @@
+-- Copyright 2026
+-- SPDX-License-Identifier: Apache-2.0
+-- The instructions of a DCU's compute unit that the kernels of the model are written in: the scalar ones, which the
+-- wave runs once, and the vector ones, which it runs for each lane that EXEC marks active. They are the GCN
+-- instructions that a compiler for DTK makes of an integer kernel, as far as words go: nothing of floating point, each
+-- instruction in the one form a kernel needs, and a branch to the instruction of an index, where the instruction jumps
+-- by a count of words that the compiler counts from its label. `Exec` gives each its meaning, as requests of the memory.
+use X86.Init.{Bool, Nat}
+use Dcu.Base.Event.{Atom, Scope, Space}
+use Dcu.Base.Word.{Word}
+
+-- A 32-bit source of a scalar instruction.
+pub data Src : Type 0 where
+  -- The scalar register `n`.
+  sreg : (n : Nat) → Src
+  -- A constant in the instruction.
+  k : (v : Word) → Src
+  -- What the inline constants name.
+  zero one : Src
+
+-- Where a scalar instruction puts a 32-bit result: the scalar register `n`. It is a type of its own, so that a source
+-- and a destination are not confused.
+pub data Dst : Type 0 where
+  sgpr : (n : Nat) → Dst
+
+-- A 64-bit source: VCC, EXEC, or the pair of the scalar registers `n` and `n + 1`.
+pub data Src64 : Type 0 where
+  vcc-of exec-of : Src64
+  spair : (n : Nat) → Src64
+
+-- Where a 64-bit result goes: VCC, EXEC, or the pair of the scalar registers `n` and `n + 1`.
+pub data Dst64 : Type 0 where
+  vcc-to exec-to : Dst64
+  dpair : (n : Nat) → Dst64
+
+-- An operand of a vector instruction: a register of each lane, or a scalar source that every lane takes alike.
+pub data VSrc : Type 0 where
+  vreg : (n : Nat) → VSrc
+  same : (a : Src) → VSrc
+
+-- What a compare tests: `s` for the signed order.
+pub data Cmp : Type 0 where
+  eq neq lt le gt ge slt sle sgt sge : Cmp
+
+-- The arithmetic of an ALU instruction.
+pub data Op : Type 0 where
+  add sub mul min max and or xor andn lshl lshr ashr : Op
+
+-- What a conditional branch waits for.
+pub data Cond : Type 0 where
+  scc0 scc1 execz execnz : Cond
+
+pub data Insn : Type 0 where
+  -- `d = a op b`.
+  s-alu : (op : Op) (d : Dst) (a b : Src) → Insn
+  -- `d = a + b`, and `scc` says whether the two went past a word.
+  s-add-u32 : (d : Dst) (a b : Src) → Insn
+  -- The same with `scc` added in: the next of a pair, for 64 bits.
+  s-addc-u32 : (d : Dst) (a b : Src) → Insn
+  -- `d = a`.
+  s-mov-b32 : (d : Dst) (a : Src) → Insn
+  -- `scc = a c b`.
+  s-cmp : (c : Cmp) (a b : Src) → Insn
+  -- `d = a`, for 64 bits.
+  s-mov-b64 : (d : Dst64) (a : Src64) → Insn
+  -- `s[n] s[n + 1] = exec`, then `exec = exec && a`: the way into a branch that some lanes take.
+  s-and-saveexec : (n : Nat) (a : Src64) → Insn
+  -- Goes on at the instruction of index `at`.
+  s-branch : (at : Nat) → Insn
+  -- Goes on at the instruction of index `at` if `c` holds, and else at the next instruction.
+  s-cbranch : (c : Cond) (at : Nat) → Insn
+  -- Shows what the wave wrote: to its work-group, or to every wave.
+  s-fence : (scope : Scope) → Insn
+  -- Waits for the wave's own loads and stores. They answer as they are asked here, so it changes nothing.
+  s-waitcnt : Insn
+  -- The barrier of the work-group: the wave comes to it, and goes on when every wave of the group has come.
+  s-barrier : Insn
+  -- Changes nothing.
+  s-nop : Insn
+  -- The wave's kernel ends.
+  s-endpgm : Insn
+  -- `s[n] s[n + 1]` are the two words that lie at the place `s[b] s[b + 1]` names, past `off` bytes, in device memory.
+  s-load-dwordx2 : (n b off : Nat) → Insn
+  -- `v[n] = a op b`, for each active lane.
+  v-alu : (op : Op) (n : Nat) (a b : VSrc) → Insn
+  -- As `s-add-u32` and `s-addc-u32`, for each active lane, with the lane's bit of VCC in place of `scc`.
+  v-add-co-u32 : (n : Nat) (a b : VSrc) → Insn
+  v-addc-co-u32 : (n : Nat) (a b : VSrc) → Insn
+  v-mov-b32 : (n : Nat) (a : VSrc) → Insn
+  -- VCC's bit of each active lane says whether `a c b` there, and the other bits are 0. With `x`, EXEC is cut to the
+  -- lanes that say so, as `v_cmpx_*` does.
+  v-cmp : (x : Bool) (c : Cmp) (a b : VSrc) → Insn
+  -- `v[n] = b` in the lanes where VCC says so, and `a` in the others.
+  v-cndmask-b32 : (n : Nat) (a b : VSrc) → Insn
+  -- `s[n] = v[a]` of the first active lane.
+  v-readfirstlane-b32 : (n a : Nat) → Insn
+  -- In each active lane, `v[n]` is the word at the place `v[a] v[a + 1]` names, past `off` bytes.
+  v-load-dword : (n : Nat) (sp : Space) (a off : Nat) → Insn
+  -- In each active lane, the word there is `b`.
+  v-store-dword : (sp : Space) (a off : Nat) (b : VSrc) → Insn
+  -- In each active lane, `v[n]` is the word that was there, which `op` changes by `b` at once, as no two waves see
+  -- half done: `op` makes the change of the lane's word.
+  v-atomic : (n : Nat) (sp : Space) (a off : Nat) (op : Word → Atom) (b : VSrc) → Insn

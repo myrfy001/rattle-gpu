@@ -1,0 +1,164 @@
+-- Copyright 2026
+-- SPDX-License-Identifier: Apache-2.0
+-- The memory as the scopes of a DCU make it. What a lane writes is its wave's own until a fence or a barrier shows it
+-- to the work-group, and the work-group's until a fence of system scope shows it to every wave. A write may also make its
+-- way by itself, at any time or never: so the memory answers a read in every way that lets, as a write of another lane
+-- that has made its way to it, and at the end lands what is still held back in every order. So it admits runs that
+-- `Interleave` does not: `Examples` finds one, and finds that a kernel with no race has the same runs on both. That
+-- these are all the runs a device may show is what the model is meant to say; nothing here shows it (`../stated`).
+use X86.Base.Table.{Table, const, get, set}
+use X86.Init.{
+  Bool, DecidableEq, List, Nat, [], eqNat, eqPair, false, if◌then◌else◌, none, some, suc, true,
+  ◌&&◌, ◌++◌, ◌==◌, ◌∷◌,
+}
+use X86.Std.List
+use Dcu.Base.Event.{
+  Answer, Atom, Event, Event.{arrive, fence, leave, load, rmw, store}, Scope.{system, workgroup}, Space, applied, eqSpace,
+}
+use Dcu.Base.Word.{Word}
+use Dcu.Memory.Mem.{Mem, Write, first, put, puts, words}
+use Dcu.Memory.Memory.{Memory}
+use Dcu.Memory.Waves.{Barrier, Launch, knock, mates, opens, shut}
+
+-- The memory as every wave sees it, as each work-group has been shown it, and as each lane has it still.
+pub record SState (A : Type 0) : Type 0 where
+  pub glob : Mem
+  -- For each work-group, what it has been shown and the other groups have not: newest first.
+  pub gimg : Table Nat (List Write)
+  -- For each wave and lane, what that lane wrote and has shown to no one: newest first.
+  pub buf : Table (A × Nat) (List Write)
+  -- For each wave, the lanes of it that have such writes: so that a wave with one lane at work does not cost 64.
+  pub pend : Table A (List Nat)
+  pub barrier : Barrier A
+
+-- The list `ws` with `w` at each place.
+unfoldable pub inserts : Write → List Write → List (List Write)
+inserts w [] = [ [ w ] ]
+inserts w (x ∷ xs) = (w ∷ x ∷ xs) ∷ List.map (λ os. x ∷ os) (inserts w xs)
+
+-- The writes `ws` in every order.
+unfoldable pub orders : List Write → List (List Write)
+orders [] = [ [] ]
+orders (w ∷ ws) = List.flatMap (λ os. inserts w os) (orders ws)
+
+-- `m` with the writes `ws` landed on it, in every order. What a wave still holds when its kernel ends lands all the
+-- same: a kernel that has ended has shown what it wrote to every wave.
+unfoldable pub combines : List Write → Mem → List Mem
+combines ws m = List.map (λ os. List.foldl (λ n w. put w.space w.at w.val n) m os) (orders ws)
+
+mod _ {A : Type 0} ⦃eq : DecidableEq A⦄ where
+  -- What the lanes of `a` wrote and have shown to no one.
+  unfoldable pub held : (a : A) → SState A → List Write
+  held a s = List.flatMap (λ l. get s.buf (a, l)) (get s.pend a)
+
+  -- The lanes at work in `d` once the lane `c` keeps `was` no longer and `rest` instead.
+  unfoldable pub lanes-keeping : (d : A) (c : Nat) (was rest : List Write) → Table A (List Nat) → Table A (List Nat)
+  lanes-keeping d c was rest pend =
+    if List.isEmpty rest then set pend d (List.filter (λ x. if x == c then false else true) (get pend d))
+    else if List.isEmpty was then set pend d (c ∷ get pend d) else pend
+
+  -- The word at `x` in `sp` as the lane `l` of `a` has it: what that lane wrote last, else what its work-group has been
+  -- shown, else what every wave has.
+  unfoldable pub s-read : (L : Launch A) (a : A) (l : Nat) (sp : Space) (x : Nat) → SState A → Word
+  s-read L a l sp x s =
+    elim (first sp x (get s.buf (a, l))) [
+      some v ↦ v
+      | none ↦ elim (first sp x (get s.gimg (L.group a))) [ some v ↦ v | none ↦ get (words sp s.glob) x ] ]
+
+  -- `s` with what the lane `l` of `a` wrote last at the head of what that lane has shown to no one.
+  unfoldable pub keep : (a : A) (l : Nat) (w : Write) → SState A → SState A
+  keep a l w s = record s {
+    buf = set s.buf (a, l) (w ∷ get s.buf (a, l));
+    pend = lanes-keeping a l (get s.buf (a, l)) (w ∷ get s.buf (a, l)) s.pend }
+
+  -- Shows what the lanes of `a` wrote to its work-group.
+  unfoldable pub show : (L : Launch A) (a : A) → SState A → SState A
+  show L a s = record s {
+    gimg = set s.gimg (L.group a) (held a s ++ get s.gimg (L.group a));
+    buf = List.foldl (λ b l. set b (a, l) []) s.buf (get s.pend a);
+    pend = set s.pend a [] }
+
+  -- Shows what the work-group of `a` has to every wave.
+  unfoldable pub publish : (L : Launch A) (a : A) → SState A → SState A
+  publish L a s = record s {
+    glob = puts (get s.gimg (L.group a)) s.glob;
+    gimg = set s.gimg (L.group a) [] }
+
+  -- Each write to `x` in `sp` among `ws`, with what of `ws` is newer than it and what is older. A lane lets its writes go
+  -- oldest first, so one of them is seen elsewhere only once every older one has gone.
+  unfoldable pub departures : (sp : Space) (x : Nat) → List Write → List (Word × List Write × List Write)
+  departures sp x [] = []
+  departures sp x (w ∷ ws) =
+    (if w.space == sp && w.at == x then [ (w.val, ws, [ w ]) ] else [])
+    ++ List.map (λ p. (p.0, w ∷ p.1, w ∷ p.2)) (departures sp x ws)
+
+  -- `as` without a member that has an equal one earlier in it.
+  unfoldable pub firsts : List A → List A
+  firsts [] = []
+  firsts (a ∷ rest) = a ∷ List.filter (λ b. if b == a then false else true) (firsts rest)
+
+  -- The first wave of each work-group but that of `a`.
+  unfoldable pub others : (L : Launch A) (a : A) → List A
+  others L a = List.filter (λ d. if L.group d == L.group a then false else true) (firsts L.waves)
+
+  -- `s` once the lane `c` of `d` has let its writes `gone` go, the oldest of them, and keeps `rest`: what it let go is
+  -- shown to the work-group of `d`. Where `a` is of another work-group, what both work-groups have been shown goes on to
+  -- every wave, that of `a` first, so that `a` may see it.
+  unfoldable pub departed : (L : Launch A) (a : A) (d : A) (c : Nat) (rest gone : List Write) → SState A → SState A
+  departed L a d c rest gone s =
+    let kept = record s { buf = set s.buf (d, c) rest; pend = lanes-keeping d c (get s.buf (d, c)) rest s.pend } in
+    let shown = record kept { gimg = set kept.gimg (L.group d) (gone ++ get kept.gimg (L.group d)) } in
+    if L.group d == L.group a then shown else publish L a (publish L d shown)
+
+  -- The other ways the lane `l` of `a` may find the place `x` of `sp`: as a write of another lane's, held back still,
+  -- that has made its way to it.
+  unfoldable pub sighted : (L : Launch A) (a : A) (l : Nat) (sp : Space) (x : Nat) → SState A → List (Word × SState A)
+  sighted L a l sp x s =
+    List.flatMap (λ d. List.flatMap (λ c. if d == a && c == l then [] else
+      List.map (λ p. (p.0, departed L a d c p.1 p.2 s)) (departures sp x (get s.buf (d, c)))) (get s.pend d)) L.waves
+
+  -- The same of the newest write to it that a work-group other than that of `a` has been shown: it goes on to every wave.
+  unfoldable pub logged : (L : Launch A) (a : A) (sp : Space) (x : Nat) → SState A → List (Word × SState A)
+  logged L a sp x s = List.flatMap (λ d. elim (first sp x (get s.gimg (L.group d))) [
+    none ↦ []
+    | some v ↦ [ (v, publish L a (publish L d s)) ] ]) (others L a)
+
+  -- `s` once the lane `l` of `a` makes the atomic `op` on the place `x` of `sp` and finds `old` there: what the wave
+  -- wrote and its work-group was shown goes to every wave first, and the word is every wave's at once.
+  unfoldable pub landed : (L : Launch A) (a : A) (sp : Space) (x : Nat) (op : Atom) (old : Word) → SState A → Word × SState A
+  landed L a sp x op old s =
+    let shown = publish L a (show L a s) in
+    (old, record shown { glob = put sp x (applied op old) shown.glob })
+
+  -- The memory once `a`, in phase `k`, comes to the barrier of phase `k`. If every wave of the work-group has come, the
+  -- barrier opens, and shows each wave's lanes' writes to the work-group.
+  unfoldable pub s-came : (L : Launch A) (a : A) (k : Nat) → SState A → Barrier A × Bool → SState A
+  s-came L a k s (w, true) = List.foldl (λ t c. show L c t) (record s { barrier = opens L k a w }) (mates L a)
+  s-came L a k s (w, false) = record s { barrier = w }
+
+  -- What the request `e` of `a` takes from `s`, in each way the memory may answer it, and what the memory is then.
+  unfoldable pub s-ask : (L : Launch A) (a : A) (e : Event) (s : SState A) → List (Answer e × SState A)
+  s-ask L a (load l sp x) s = (s-read L a l sp x s, s) ∷ (sighted L a l sp x s ++ logged L a sp x s)
+  s-ask L a (store l sp x v) s = [ (tt, keep a l (record { lane = l; space = sp; at = x; val = v }) s) ]
+  s-ask L a (rmw l sp x op) s =
+    let plain = landed L a sp x op (get (words sp (publish L a (show L a s)).glob) x) s in
+    plain ∷ List.map (λ p. landed L a sp x op p.0 p.1) (sighted L a l sp x s ++ logged L a sp x s)
+  s-ask L a (fence workgroup) s = [ (tt, show L a s) ]
+  s-ask L a (fence system) s = [ (tt, publish L a (show L a s)) ]
+  s-ask L a (arrive k) s =
+    if get s.barrier.passed a == k then [ (tt, s-came L a k s (knock L a k s.barrier)) ] else []
+  s-ask L a (leave k) s = if get s.barrier.passed a == suc k then [ (tt, s) ] else []
+
+  -- Every way the memory holds what was written, once every wave has ended: what every wave has been shown, with the
+  -- writes still held back landed on it in every order.
+  unfoldable pub s-image : (L : Launch A) → SState A → List Mem
+  s-image L s =
+    combines (List.flatMap (λ a. held a s) L.waves ++ List.flatMap (λ d. get s.gimg (L.group d)) (firsts L.waves)) s.glob
+
+  -- The memory with scopes, for the launch `L`.
+  abbrev pub Scoped : (L : Launch A) → Memory A
+  Scoped L = record {
+    State = SState A;
+    start = λ m. record { glob = m; gimg = const []; buf = const []; pend = const []; barrier = shut };
+    image = s-image L;
+    ask = s-ask }

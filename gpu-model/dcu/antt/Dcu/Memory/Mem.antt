@@ -1,0 +1,44 @@
+-- Copyright 2026
+-- SPDX-License-Identifier: Apache-2.0
+-- The words of the two memories that a wave's lanes address, and a word on its way from the lane that wrote it.
+use X86.Base.Table.{Table, get, set}
+use X86.Init.{Bool, List, Nat, Option, [], eqNat, if◌then◌else◌, none, some, true, ◌&&◌, ◌==◌, ◌∷◌}
+use Dcu.Base.Event.{Space, Space.{lds, vm}, eqSpace}
+use Dcu.Base.Word.{Word}
+
+-- What a memory holds: a word at each place.
+pub record Mem : Type 0 where
+  pub vm : Table Nat Word
+  pub lds : Table Nat Word
+
+-- The words of memory `s`.
+unfoldable pub words : Space → Mem → Table Nat Word
+words vm m = m.vm
+words lds m = m.lds
+
+-- One word that a wave wrote: where, what, and by which of its lanes.
+pub record Write : Type 0 where
+  pub lane : Nat
+  pub space : Space
+  pub at : Nat
+  pub val : Word
+
+-- The first word at `x` in `s` among `ws`, which lie newest first.
+unfoldable pub first : (s : Space) (x : Nat) → List Write → Option Word
+first s x [] = none
+first s x (w ∷ rest) = if w.space == s && w.at == x then some w.val else first s x rest
+
+-- `m` with `v` at `x` in `s`.
+unfoldable pub put : (s : Space) (x : Nat) (v : Word) → Mem → Mem
+put vm x v m = record m { vm = set m.vm x v }
+put lds x v m = record m { lds = set m.lds x v }
+
+-- `m` with the words of `ws` written, the last of the list first: so the first of it ends the newest.
+unfoldable pub puts : List Write → Mem → Mem
+puts [] m = m
+puts (w ∷ rest) m = put w.space w.at w.val (puts rest m)
+
+-- Whether two memories agree at the places `xs` of `s`: all that a test reads.
+unfoldable pub agrees : (s : Space) (xs : List Nat) → Mem → Mem → Bool
+agrees s [] m n = true
+agrees s (x ∷ rest) m n = (get (words s m) x == get (words s n) x) && agrees s rest m n

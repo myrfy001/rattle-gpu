@@ -1,0 +1,114 @@
+-- Copyright 2026
+-- SPDX-License-Identifier: Apache-2.0
+-- What the interpreter does with one instruction, as lemmas that hold for every code. An instruction that asks
+-- nothing moves the wave on to the state it gives. One that asks shows its request, and the run goes on from where
+-- the instruction leaves the wave. A load or a store of a wave with the one lane 0 at work is one request. With these
+-- a code is shown to be a kernel without running it: `Straight` uses them to show that the code of any straight-line
+-- program for one lane is the program, and `Vadd` and `Sb` stand on that.
+from Prim.Native.Nat use ℕ, ◌*◌
+from native.Nat use mul-div_cancel_left, mul-mod_right
+use X86.Init.{List, Nat, [], false, none, refl, some, suc, ◌∷◌}
+use std.Path.{ap, fun_ext, ◌∙◌, ◌≡◌}
+use Dcu.Base.Event.{Answer, Event, Event.{load, store}, Space}
+use Dcu.Base.Prog.{Prog, Work, bind, pure, request, stuck, ◌>>=◌, ◌>>◌}
+use Dcu.Base.Prog.Prog.{ask}
+use Dcu.Exec.Interp.{at, ends, load-lanes, meaning, onward, run, step-at, store-lanes}
+use Dcu.Insn.Insn.{Insn, Insn.{s-endpgm, v-load-dword, v-store-dword}, VSrc}
+use Dcu.State.State.{State, address, place, put-lane, vsrc}
+
+-- Four bytes to a word: at the byte address `4 * x` the word `x` lies.
+pub place-four : (x : ℕ) → place (4 * x) ≡ some x
+unfolding place
+place-four x = rw (mul-mod_right 4 x, mul-div_cancel_left x omega) refl
+
+-- What the interpreter does with the lane `l` and the lanes `rest`, where the place of `l` is the word `x`.
+pub load-lanes-at : (n : Nat) (sp : Space) (a off x : Nat) (l : Nat) (rest : List Nat) (s : State) →
+    place (address s a off l) ≡ some x →
+    load-lanes n sp a off (l ∷ rest) s ≡ do
+      v ← request (load l sp x)
+      load-lanes n sp a off rest (put-lane l n v s)
+unfolding load-lanes Dcu.Base.Prog.bind
+load-lanes-at n sp a off x l rest s h =
+  ap (λ o. elim o [ none ↦ stuck | some y ↦ do
+    v ← request (load l sp y)
+    load-lanes n sp a off rest (put-lane l n v s) ]) h
+
+pub store-lanes-at : (sp : Space) (a off x : Nat) (b : VSrc) (l : Nat) (rest : List Nat) (s : State) →
+    place (address s a off l) ≡ some x →
+    store-lanes sp a off b (l ∷ rest) s ≡ do
+      request (store l sp x (vsrc s b l))
+      store-lanes sp a off b rest s
+unfolding store-lanes Dcu.Base.Prog.bind
+store-lanes-at sp a off x b l rest s h =
+  ap (λ o. elim o [ none ↦ stuck | some y ↦ do
+    request (store l sp y (vsrc s b l))
+    store-lanes sp a off b rest s ]) h
+
+-- A load of the one lane at work, lane 0, from the word `x`: one request, and the word in `v[n]`.
+pub load-one : (n : Nat) (sp : Space) (a off x : Nat) (s : State) → s.live ≡ [ 0 ] → place (address s a off 0) ≡ some x →
+    meaning (v-load-dword n sp a off) s ≡ do
+      v ← request (load 0 sp x)
+      pure (onward (put-lane 0 n v s))
+unfolding meaning Dcu.Base.Prog.bind request put-lane load-lanes
+load-one n sp a off x s live pl =
+  ap (λ ls. bind (load-lanes n sp a off ls s) (λ t. pure (onward t))) live ∙
+  ap (λ p. bind p (λ t. pure (onward t))) (load-lanes-at n sp a off x 0 [] s pl)
+
+-- A store of it, of `b`, to the word `x`: one request, of what `b` gives the lane 0.
+pub store-one : (sp : Space) (a off x : Nat) (b : VSrc) (s : State) → s.live ≡ [ 0 ] → place (address s a off 0) ≡ some x →
+    meaning (v-store-dword sp a off b) s ≡ do
+      request (store 0 sp x (vsrc s b 0))
+      pure (onward s)
+unfolding meaning Dcu.Base.Prog.bind request onward store-lanes
+store-one sp a off x b s live pl =
+  ap (λ ls. bind (store-lanes sp a off b ls s) (λ t. pure (onward t))) live ∙
+  ap (λ p. bind p (λ t. pure (onward t))) (store-lanes-at sp a off x b 0 [] s pl)
+
+-- An instruction that asks nothing and gives `t`: the step is `go` with `t`.
+pub step-at-pure : (go : State → Work) (s : State) (i : Insn) (t : State) →
+    ends i ≡ false → meaning i s ≡ pure t → step-at go s (some i) ≡ go t
+unfolding step-at Dcu.Base.Prog.bind
+step-at-pure go s i t e m = rw (e, m) refl
+
+-- One that asks `e` once, and goes on with `c` of the answer: the step asks `e`, and is then `go` with `c` of it.
+pub step-at-ask : (go : State → Work) (s : State) (i : Insn) (e : Event) (c : Answer e → State) →
+    ends i ≡ false → meaning i s ≡ bind (request e) (λ v. pure (c v)) → step-at go s (some i) ≡ ask e (λ v. go (c v))
+unfolding step-at Dcu.Base.Prog.bind Dcu.Base.Prog.request
+step-at-ask go s i e c m h = rw (m, h) refl
+
+-- Any instruction that does not end the kernel, by what it means, `p`: the step is `p`, and then `go` with wherever
+-- `p` leaves the wave.
+pub step-at-meaning : (go : State → Work) (s : State) (i : Insn) (p : Prog State) →
+    ends i ≡ false → meaning i s ≡ p → step-at go s (some i) ≡ bind p (λ t. go t)
+unfolding step-at Dcu.Base.Prog.bind
+step-at-meaning go s i p e m = rw (e, m) refl
+
+-- A run of `suc fuel` instructions over an instruction that asks nothing and gives `t` is a run of `fuel` from `t`.
+pub run-pure : (code : List Insn) (fuel : Nat) (s : State) (i : Insn) (t : State) →
+    at code s.pc ≡ some i → ends i ≡ false → meaning i s ≡ pure t → run code (suc fuel) s ≡ run code fuel t
+unfolding run
+run-pure code fuel s i t a e m = ap (step-at (run code fuel) s) a ∙ step-at-pure (run code fuel) s i t e m
+
+-- Over one that asks `e` once: it asks `e`, and is then the run of `fuel` from `c` of the answer.
+pub run-ask : (code : List Insn) (fuel : Nat) (s : State) (i : Insn) (e : Event) (c : Answer e → State) →
+    at code s.pc ≡ some i → ends i ≡ false → meaning i s ≡ bind (request e) (λ v. pure (c v)) →
+    run code (suc fuel) s ≡ ask e (λ v. run code fuel (c v))
+unfolding run
+run-ask code fuel s i e c a m h = ap (step-at (run code fuel) s) a ∙ step-at-ask (run code fuel) s i e c m h
+
+-- Over `s_endpgm`: it ends, in nothing.
+pub run-end : (code : List Insn) (fuel : Nat) (s : State) → at code s.pc ≡ some s-endpgm → run code (suc fuel) s ≡ pure tt
+unfolding run step-at ends
+run-end code fuel s a = ap (step-at (run code fuel) s) a
+
+-- Over any instruction that does not end the kernel: what the instruction means, and then the run of `fuel` from
+-- wherever it leaves the wave.
+pub run-meaning : (code : List Insn) (fuel : Nat) (s : State) (i : Insn) (p : Prog State) →
+    at code s.pc ≡ some i → ends i ≡ false → meaning i s ≡ p → run code (suc fuel) s ≡ bind p (λ t. run code fuel t)
+unfolding run
+run-meaning code fuel s i p a e m =
+  ap (step-at (run code fuel) s) a ∙ step-at-meaning (run code fuel) s i p e m
+
+-- Two asks of one request, whose continuations agree on every answer, are one program.
+pub ask-alike : (e : Event) (f g : Answer e → Work) → ((v : Answer e) → f v ≡ g v) → ask e f ≡ ask e g
+ask-alike e f g h = ap (ask e) (fun_ext h)

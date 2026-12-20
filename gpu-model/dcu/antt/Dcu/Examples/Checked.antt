@@ -1,0 +1,265 @@
+-- Copyright 2026
+-- SPDX-License-Identifier: Apache-2.0
+-- What the kernels of `Kernels` do, as the checker itself finds it: it runs every order of the waves, and of the
+-- steps the memory takes by itself, on the interleaving memory and on the memory with scopes, and compares what they
+-- leave. Each is `refl`: the checker computes every run, and finds the claim's words.
+--
+-- Two claims to a kernel and a memory. The one says which words the runs that ended left: each of its lines was left
+-- by some run, and no run left another. It speaks only of the runs that ended, so beside it `-ends` says that every run
+-- ended within the fuel. As a run that has ended stays where it is (`levels`), the two together say that the launch ends
+-- there, and at every larger fuel, and leaves those words and no others. A run that has not ended is one where a wave
+-- cannot go on: the model makes no claim of it, and it is not shown as one that ended (`half-*` here, `lost-code-*`
+-- in `Compiled`).
+use X86.Base.Table.{const, get, ofFn}
+use X86.Init.{
+  Bool, DecidableEq, List, Nat, [], addNat, eqList, eqNat, false, if◌then◌else◌, mulNat, refl, subNat, true, ◌+◌, ◌-◌,
+  ◌*◌, ◌==◌, ◌&&◌, ◌≡◌, ◌∷◌,
+}
+use X86.Std.List
+use X86.Std.Nat.{ble, blt}
+use Dcu.Base.Prog.{Work, pure, stuck}
+use Dcu.Base.Word.{Word}
+use Dcu.Examples.Kernels.{clash, count, fetch, lds-sum, lds-sum-racy, plain, sb, vadd}
+use Dcu.Memory.Interleave.{Interleave}
+use Dcu.Memory.Mem.{Mem}
+use Dcu.Memory.Memory.{Memory}
+use Dcu.Memory.Running.{Running, all-ended, begin, outcomes}
+use Dcu.Memory.Scoped.{Scoped}
+use Dcu.Memory.Waves.{Launch}
+
+-- Nothing in either memory.
+unfoldable pub empty : Mem
+empty = record { vm = const 0; lds = const 0 }
+
+-- Two waves, in one work-group.
+abbrev pub pair : Launch Nat
+pair = record { waves = [ 0, 1 ]; group = λ _. 0 }
+
+-- Two waves, each in a work-group of its own.
+abbrev pub apart : Launch Nat
+apart = record { waves = [ 0, 1 ]; group = λ w. w }
+
+-- The words of device memory at `cells`.
+unfoldable pub snap : List Nat → Mem → List Word
+snap cells m = List.map (λ x. get m.vm x) cells
+
+mod _ {A : Type 0} ⦃eq : DecidableEq A⦄ {M : Memory A} where
+  -- The launch `L` running the kernel `k` from the memory `m`.
+  abbrev pub launch-of : (L : Launch A) (k : A → Work) (m : Mem) → Running A M
+  launch-of L k m = begin L k m
+
+  -- The words at `cells` that the kernel `k` leaves when the launch `L` runs it from `m` on the memory `M`, in every
+  -- order of the waves and of the steps the memory takes by itself, within `fuel` steps.
+  unfoldable pub leaves : (fuel : Nat) (cells : List Nat) (L : Launch A) (k : A → Work) (m : Mem) → List (List Word)
+  leaves fuel cells L k m = List.map (snap cells) (outcomes fuel (launch-of L k m))
+
+-- Whether every one of `ss` is among `ts`.
+unfoldable pub within : List (List Word) → List (List Word) → Bool
+within ss ts = List.all ss (λ s. List.any ts (λ t. s == t))
+
+-- Whether `ss` and `ts` hold the same words, each of one in the other.
+unfoldable pub alike : List (List Word) → List (List Word) → Bool
+alike ss ts = within ss ts && within ts ss
+
+-- The words of `vadd`'s inputs: `a[i] = i + 1` from 0, and `b[i] = 10 * (i + 1)` from 200. Nothing else.
+unfoldable pub vadd-in : Mem
+vadd-in = record {
+  vm = ofFn (λ x. if blt x 66 then x + 1 else if ble 200 x && blt x 266 then 10 * (x - 199) else 0);
+  lds = const 0 }
+
+-- Two lanes of each wave: 0 and 1.
+unfoldable pub two : List Nat
+two = [ 0, 1 ]
+
+-- The places of `c`, at 100: `i` is 64 * `w` + `l` for the waves 0 and 1 and the lanes 0 and 1.
+unfoldable pub vadd-cells : List Nat
+vadd-cells = [ 100, 101, 164, 165 ]
+
+-- Every run of `vadd` on the interleaving memory ends, and writes `11 * (i + 1)` to each `c[i]`.
+pub vadd-interleave : within (leaves {M = Interleave} 20 vadd-cells pair (vadd two 0 200 100) vadd-in) [ [ 11, 22, 715, 726 ] ] ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn vadd-in two vadd-cells const Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Interleave.i-ask Dcu.Memory.Interleave.i-came
+vadd-interleave = refl
+
+-- Every run of `vadd` on the interleaving memory ends.
+pub vadd-ends : all-ended 20 (launch-of {M = Interleave} pair (vadd two 0 200 100) vadd-in) ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn vadd-in two vadd-cells const Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Interleave.i-ask Dcu.Memory.Interleave.i-came
+vadd-ends = refl
+
+-- On the memory with scopes `vadd` leaves the same words: no run ends elsewhere, and none is lost.
+pub vadd-scoped : alike (leaves {M = Scoped pair} 30 vadd-cells pair (vadd two 0 200 100) vadd-in) (leaves {M = Interleave} 20 vadd-cells pair (vadd two 0 200 100) vadd-in) ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn vadd-in two vadd-cells const Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Interleave.i-ask Dcu.Memory.Interleave.i-came Dcu.Memory.Scoped.s-ask Dcu.Memory.Scoped.sighted Dcu.Memory.Scoped.logged Dcu.Memory.Scoped.departures Dcu.Memory.Scoped.departed Dcu.Memory.Scoped.others Dcu.Memory.Scoped.firsts Dcu.Memory.Scoped.landed Dcu.Memory.Scoped.s-read Dcu.Memory.Scoped.show Dcu.Memory.Scoped.publish Dcu.Memory.Scoped.held Dcu.Memory.Scoped.keep Dcu.Memory.Scoped.lanes-keeping Dcu.Memory.Scoped.s-came Dcu.Memory.Scoped.s-image Dcu.Memory.Scoped.combines Dcu.Memory.Scoped.orders Dcu.Memory.Scoped.inserts
+vadd-scoped = refl
+
+-- Every run of `vadd` on the memory with scopes ends within the fuel.
+pub vadd-scoped-ends : all-ended 30 (launch-of {M = Scoped pair} pair (vadd two 0 200 100) vadd-in) ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn vadd-in two vadd-cells const Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Interleave.i-ask Dcu.Memory.Interleave.i-came Dcu.Memory.Scoped.s-ask Dcu.Memory.Scoped.sighted Dcu.Memory.Scoped.logged Dcu.Memory.Scoped.departures Dcu.Memory.Scoped.departed Dcu.Memory.Scoped.others Dcu.Memory.Scoped.firsts Dcu.Memory.Scoped.landed Dcu.Memory.Scoped.s-read Dcu.Memory.Scoped.show Dcu.Memory.Scoped.publish Dcu.Memory.Scoped.held Dcu.Memory.Scoped.keep Dcu.Memory.Scoped.lanes-keeping Dcu.Memory.Scoped.s-came Dcu.Memory.Scoped.s-image Dcu.Memory.Scoped.combines Dcu.Memory.Scoped.orders Dcu.Memory.Scoped.inserts
+vadd-scoped-ends = refl
+
+-- The store-buffering test on the interleaving memory: the words at the places 2 and 3, those the waves read. They
+-- cannot both be 0.
+pub sb-interleave : alike (leaves {M = Interleave} 20 [ 2, 3 ] pair (sb 0) empty) [ [ 1, 0 ], [ 0, 1 ], [ 1, 1 ] ] ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn vadd-in two vadd-cells const empty Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Interleave.i-ask Dcu.Memory.Interleave.i-came
+sb-interleave = refl
+
+-- Every run of `sb` on the interleaving memory ends within the fuel.
+pub sb-interleave-ends : all-ended 20 (launch-of {M = Interleave} pair (sb 0) empty) ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn vadd-in two vadd-cells const empty Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Interleave.i-ask Dcu.Memory.Interleave.i-came
+sb-interleave-ends = refl
+
+-- On the memory with scopes they can: each wave reads 0 before the other's write makes its way to it. Each of the
+-- other orders is still a run.
+pub sb-scoped : alike (leaves {M = Scoped pair} 24 [ 2, 3 ] pair (sb 0) empty) [ [ 1, 0 ], [ 0, 1 ], [ 1, 1 ], [ 0, 0 ] ] ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn empty const Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Scoped.s-ask Dcu.Memory.Scoped.sighted Dcu.Memory.Scoped.logged Dcu.Memory.Scoped.departures Dcu.Memory.Scoped.departed Dcu.Memory.Scoped.others Dcu.Memory.Scoped.firsts Dcu.Memory.Scoped.landed Dcu.Memory.Scoped.s-read Dcu.Memory.Scoped.show Dcu.Memory.Scoped.publish Dcu.Memory.Scoped.held Dcu.Memory.Scoped.keep Dcu.Memory.Scoped.lanes-keeping Dcu.Memory.Scoped.s-came Dcu.Memory.Scoped.s-image Dcu.Memory.Scoped.combines Dcu.Memory.Scoped.orders Dcu.Memory.Scoped.inserts
+sb-scoped = refl
+
+-- Every run of `sb` on the memory with scopes ends within the fuel.
+pub sb-scoped-ends : all-ended 24 (launch-of {M = Scoped pair} pair (sb 0) empty) ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn empty const Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Scoped.s-ask Dcu.Memory.Scoped.sighted Dcu.Memory.Scoped.logged Dcu.Memory.Scoped.departures Dcu.Memory.Scoped.departed Dcu.Memory.Scoped.others Dcu.Memory.Scoped.firsts Dcu.Memory.Scoped.landed Dcu.Memory.Scoped.s-read Dcu.Memory.Scoped.show Dcu.Memory.Scoped.publish Dcu.Memory.Scoped.held Dcu.Memory.Scoped.keep Dcu.Memory.Scoped.lanes-keeping Dcu.Memory.Scoped.s-came Dcu.Memory.Scoped.s-image Dcu.Memory.Scoped.combines Dcu.Memory.Scoped.orders Dcu.Memory.Scoped.inserts
+sb-scoped-ends = refl
+
+-- The words that the share sums: `1` at 300 and 301.
+unfoldable pub small-in : Mem
+small-in = record { vm = ofFn (λ x. if ble 300 x && blt x 302 then 1 else 0); lds = const 0 }
+
+-- The waves 0 and 1, each bringing lane 0's word, sum to 2, on both memories: the barrier makes wave 1's word seen.
+pub lds-sum-interleave : alike (leaves {M = Interleave} 30 [ 500 ] pair (lds-sum [ 0, 1 ] [ 0 ] 300 500) small-in) [ [ 2 ] ] ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn vadd-in two vadd-cells const small-in Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Interleave.i-ask Dcu.Memory.Interleave.i-came
+lds-sum-interleave = refl
+
+-- Every run of `lds-sum` on the interleaving memory ends within the fuel.
+pub lds-sum-interleave-ends : all-ended 30 (launch-of {M = Interleave} pair (lds-sum [ 0, 1 ] [ 0 ] 300 500) small-in) ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn vadd-in two vadd-cells const small-in Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Interleave.i-ask Dcu.Memory.Interleave.i-came
+lds-sum-interleave-ends = refl
+
+pub lds-sum-scoped : alike (leaves {M = Scoped pair} 40 [ 500 ] pair (lds-sum [ 0, 1 ] [ 0 ] 300 500) small-in) [ [ 2 ] ] ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn small-in const Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Scoped.s-ask Dcu.Memory.Scoped.sighted Dcu.Memory.Scoped.logged Dcu.Memory.Scoped.departures Dcu.Memory.Scoped.departed Dcu.Memory.Scoped.others Dcu.Memory.Scoped.firsts Dcu.Memory.Scoped.landed Dcu.Memory.Scoped.s-read Dcu.Memory.Scoped.show Dcu.Memory.Scoped.publish Dcu.Memory.Scoped.held Dcu.Memory.Scoped.keep Dcu.Memory.Scoped.lanes-keeping Dcu.Memory.Scoped.s-came Dcu.Memory.Scoped.s-image Dcu.Memory.Scoped.combines Dcu.Memory.Scoped.orders Dcu.Memory.Scoped.inserts
+lds-sum-scoped = refl
+
+-- Every run of `lds-sum` on the memory with scopes ends within the fuel.
+pub lds-sum-scoped-ends : all-ended 40 (launch-of {M = Scoped pair} pair (lds-sum [ 0, 1 ] [ 0 ] 300 500) small-in) ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn small-in const Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Scoped.s-ask Dcu.Memory.Scoped.sighted Dcu.Memory.Scoped.logged Dcu.Memory.Scoped.departures Dcu.Memory.Scoped.departed Dcu.Memory.Scoped.others Dcu.Memory.Scoped.firsts Dcu.Memory.Scoped.landed Dcu.Memory.Scoped.s-read Dcu.Memory.Scoped.show Dcu.Memory.Scoped.publish Dcu.Memory.Scoped.held Dcu.Memory.Scoped.keep Dcu.Memory.Scoped.lanes-keeping Dcu.Memory.Scoped.s-came Dcu.Memory.Scoped.s-image Dcu.Memory.Scoped.combines Dcu.Memory.Scoped.orders Dcu.Memory.Scoped.inserts
+lds-sum-scoped-ends = refl
+
+-- Without the barrier the interleaving memory leaves 1 or 2, as the order of the waves goes: a race.
+pub lds-racy-interleave : alike (leaves {M = Interleave} 30 [ 500 ] pair (lds-sum-racy [ 0, 1 ] [ 0 ] 300 500) small-in) [ [ 1 ], [ 2 ] ] ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn vadd-in two vadd-cells const small-in Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Interleave.i-ask Dcu.Memory.Interleave.i-came
+lds-racy-interleave = refl
+
+-- Every run of `lds-racy` on the interleaving memory ends within the fuel.
+pub lds-racy-interleave-ends : all-ended 30 (launch-of {M = Interleave} pair (lds-sum-racy [ 0, 1 ] [ 0 ] 300 500) small-in) ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn vadd-in two vadd-cells const small-in Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Interleave.i-ask Dcu.Memory.Interleave.i-came
+lds-racy-interleave-ends = refl
+
+-- On the memory with scopes the same: wave 1's write may make its way to the share before wave 0 reads it, or not.
+pub lds-racy-scoped : alike (leaves {M = Scoped pair} 40 [ 500 ] pair (lds-sum-racy [ 0, 1 ] [ 0 ] 300 500) small-in) [ [ 1 ], [ 2 ] ] ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn small-in const Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Scoped.s-ask Dcu.Memory.Scoped.sighted Dcu.Memory.Scoped.logged Dcu.Memory.Scoped.departures Dcu.Memory.Scoped.departed Dcu.Memory.Scoped.others Dcu.Memory.Scoped.firsts Dcu.Memory.Scoped.landed Dcu.Memory.Scoped.s-read Dcu.Memory.Scoped.show Dcu.Memory.Scoped.publish Dcu.Memory.Scoped.held Dcu.Memory.Scoped.keep Dcu.Memory.Scoped.lanes-keeping Dcu.Memory.Scoped.s-came Dcu.Memory.Scoped.s-image Dcu.Memory.Scoped.combines Dcu.Memory.Scoped.orders Dcu.Memory.Scoped.inserts
+lds-racy-scoped = refl
+
+-- Every run of `lds-racy` on the memory with scopes ends within the fuel.
+pub lds-racy-scoped-ends : all-ended 40 (launch-of {M = Scoped pair} pair (lds-sum-racy [ 0, 1 ] [ 0 ] 300 500) small-in) ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn small-in const Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Scoped.s-ask Dcu.Memory.Scoped.sighted Dcu.Memory.Scoped.logged Dcu.Memory.Scoped.departures Dcu.Memory.Scoped.departed Dcu.Memory.Scoped.others Dcu.Memory.Scoped.firsts Dcu.Memory.Scoped.landed Dcu.Memory.Scoped.s-read Dcu.Memory.Scoped.show Dcu.Memory.Scoped.publish Dcu.Memory.Scoped.held Dcu.Memory.Scoped.keep Dcu.Memory.Scoped.lanes-keeping Dcu.Memory.Scoped.s-came Dcu.Memory.Scoped.s-image Dcu.Memory.Scoped.combines Dcu.Memory.Scoped.orders Dcu.Memory.Scoped.inserts
+lds-racy-scoped-ends = refl
+
+-- The atomic count leaves 2 on both memories.
+pub count-interleave : alike (leaves {M = Interleave} 20 [ 600 ] pair (count 600) empty) [ [ 2 ] ] ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn vadd-in two vadd-cells const empty Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Interleave.i-ask Dcu.Memory.Interleave.i-came
+count-interleave = refl
+
+-- Every run of `count` on the interleaving memory ends within the fuel.
+pub count-interleave-ends : all-ended 20 (launch-of {M = Interleave} pair (count 600) empty) ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn vadd-in two vadd-cells const empty Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Interleave.i-ask Dcu.Memory.Interleave.i-came
+count-interleave-ends = refl
+
+pub count-scoped : alike (leaves {M = Scoped pair} 24 [ 600 ] pair (count 600) empty) [ [ 2 ] ] ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn empty const Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Scoped.s-ask Dcu.Memory.Scoped.sighted Dcu.Memory.Scoped.logged Dcu.Memory.Scoped.departures Dcu.Memory.Scoped.departed Dcu.Memory.Scoped.others Dcu.Memory.Scoped.firsts Dcu.Memory.Scoped.landed Dcu.Memory.Scoped.s-read Dcu.Memory.Scoped.show Dcu.Memory.Scoped.publish Dcu.Memory.Scoped.held Dcu.Memory.Scoped.keep Dcu.Memory.Scoped.lanes-keeping Dcu.Memory.Scoped.s-came Dcu.Memory.Scoped.s-image Dcu.Memory.Scoped.combines Dcu.Memory.Scoped.orders Dcu.Memory.Scoped.inserts
+count-scoped = refl
+
+-- Every run of `count` on the memory with scopes ends within the fuel.
+pub count-scoped-ends : all-ended 24 (launch-of {M = Scoped pair} pair (count 600) empty) ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn empty const Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Scoped.s-ask Dcu.Memory.Scoped.sighted Dcu.Memory.Scoped.logged Dcu.Memory.Scoped.departures Dcu.Memory.Scoped.departed Dcu.Memory.Scoped.others Dcu.Memory.Scoped.firsts Dcu.Memory.Scoped.landed Dcu.Memory.Scoped.s-read Dcu.Memory.Scoped.show Dcu.Memory.Scoped.publish Dcu.Memory.Scoped.held Dcu.Memory.Scoped.keep Dcu.Memory.Scoped.lanes-keeping Dcu.Memory.Scoped.s-came Dcu.Memory.Scoped.s-image Dcu.Memory.Scoped.combines Dcu.Memory.Scoped.orders Dcu.Memory.Scoped.inserts
+count-scoped-ends = refl
+
+-- A wave that cannot go on is not taken for one that has ended its kernel. A launch of which one wave has ended and the
+-- other is stuck for good does not end, and shows nothing, on either memory: the memory is shown only once every wave
+-- has ended. (`Compiled` finds the same for a wave whose code brings it to a load that names no word.)
+pub half-interleave-ends : all-ended {M = Interleave} 12 (launch-of {M = Interleave} pair (λ w. if w == 0 then pure tt else stuck) empty) ≡ false
+unfolding outcomes Dcu.Memory.Running.levels Dcu.Memory.Running.beyond begin Dcu.Memory.Running.next get ofFn Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended all-ended
+half-interleave-ends = refl
+
+pub half-interleave-shows : outcomes {M = Interleave} 12 (launch-of {M = Interleave} pair (λ w. if w == 0 then pure tt else stuck) empty) ≡ []
+unfolding outcomes Dcu.Memory.Running.levels Dcu.Memory.Running.beyond begin Dcu.Memory.Running.next get ofFn Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended
+half-interleave-shows = refl
+
+pub half-scoped-ends : all-ended {M = Scoped pair} 12 (launch-of {M = Scoped pair} pair (λ w. if w == 0 then pure tt else stuck) empty) ≡ false
+unfolding outcomes Dcu.Memory.Running.levels Dcu.Memory.Running.beyond begin Dcu.Memory.Running.next get ofFn Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended all-ended
+half-scoped-ends = refl
+
+pub half-scoped-shows : outcomes {M = Scoped pair} 12 (launch-of {M = Scoped pair} pair (λ w. if w == 0 then pure tt else stuck) empty) ≡ []
+unfolding outcomes Dcu.Memory.Running.levels Dcu.Memory.Running.beyond begin Dcu.Memory.Running.next get ofFn Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended
+half-scoped-shows = refl
+
+-- A store with no fence to show it: the interleaving memory lands it when it is asked, and the memory with scopes
+-- lands it at the end, once every wave has ended, though the wave never showed it.
+pub plain-interleave : alike (leaves {M = Interleave} 8 [ 0 ] pair plain empty) [ [ 1 ] ] ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn vadd-in two vadd-cells const empty Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Interleave.i-ask Dcu.Memory.Interleave.i-came plain
+plain-interleave = refl
+
+-- Every run of `plain` on the interleaving memory ends within the fuel.
+pub plain-interleave-ends : all-ended 8 (launch-of {M = Interleave} pair plain empty) ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn vadd-in two vadd-cells const empty Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Interleave.i-ask Dcu.Memory.Interleave.i-came plain
+plain-interleave-ends = refl
+
+pub plain-scoped : alike (leaves {M = Scoped pair} 12 [ 0 ] pair plain empty) [ [ 1 ] ] ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn empty const Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Scoped.s-ask Dcu.Memory.Scoped.sighted Dcu.Memory.Scoped.logged Dcu.Memory.Scoped.departures Dcu.Memory.Scoped.departed Dcu.Memory.Scoped.others Dcu.Memory.Scoped.firsts Dcu.Memory.Scoped.landed Dcu.Memory.Scoped.s-read Dcu.Memory.Scoped.show Dcu.Memory.Scoped.publish Dcu.Memory.Scoped.held Dcu.Memory.Scoped.keep Dcu.Memory.Scoped.lanes-keeping Dcu.Memory.Scoped.s-came Dcu.Memory.Scoped.s-image Dcu.Memory.Scoped.combines plain Dcu.Memory.Scoped.orders Dcu.Memory.Scoped.inserts
+plain-scoped = refl
+
+-- Every run of `plain` on the memory with scopes ends within the fuel.
+pub plain-scoped-ends : all-ended 12 (launch-of {M = Scoped pair} pair plain empty) ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn empty const Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Scoped.s-ask Dcu.Memory.Scoped.sighted Dcu.Memory.Scoped.logged Dcu.Memory.Scoped.departures Dcu.Memory.Scoped.departed Dcu.Memory.Scoped.others Dcu.Memory.Scoped.firsts Dcu.Memory.Scoped.landed Dcu.Memory.Scoped.s-read Dcu.Memory.Scoped.show Dcu.Memory.Scoped.publish Dcu.Memory.Scoped.held Dcu.Memory.Scoped.keep Dcu.Memory.Scoped.lanes-keeping Dcu.Memory.Scoped.s-came Dcu.Memory.Scoped.s-image Dcu.Memory.Scoped.combines plain Dcu.Memory.Scoped.orders Dcu.Memory.Scoped.inserts
+plain-scoped-ends = refl
+
+-- An atomic answers the word it found: of two waves that add 1 to the word at 0, the first finds 0 and the second 1,
+-- and each writes what it found to its own place.
+pub fetch-interleave : alike (leaves {M = Interleave} 30 [ 10, 11 ] pair (fetch 10) empty) [ [ 0, 1 ], [ 1, 0 ] ] ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn vadd-in two vadd-cells const empty Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Interleave.i-ask Dcu.Memory.Interleave.i-came fetch
+fetch-interleave = refl
+
+-- Every run of `fetch` on the interleaving memory ends within the fuel.
+pub fetch-interleave-ends : all-ended 30 (launch-of {M = Interleave} pair (fetch 10) empty) ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn vadd-in two vadd-cells const empty Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Interleave.i-ask Dcu.Memory.Interleave.i-came fetch
+fetch-interleave-ends = refl
+
+pub fetch-scoped : alike (leaves {M = Scoped pair} 40 [ 10, 11 ] pair (fetch 10) empty) [ [ 0, 1 ], [ 1, 0 ] ] ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn empty const Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Scoped.s-ask Dcu.Memory.Scoped.sighted Dcu.Memory.Scoped.logged Dcu.Memory.Scoped.departures Dcu.Memory.Scoped.departed Dcu.Memory.Scoped.others Dcu.Memory.Scoped.firsts Dcu.Memory.Scoped.landed Dcu.Memory.Scoped.s-read Dcu.Memory.Scoped.show Dcu.Memory.Scoped.publish Dcu.Memory.Scoped.held Dcu.Memory.Scoped.keep Dcu.Memory.Scoped.lanes-keeping Dcu.Memory.Scoped.s-came Dcu.Memory.Scoped.s-image Dcu.Memory.Scoped.combines fetch Dcu.Memory.Scoped.orders Dcu.Memory.Scoped.inserts
+fetch-scoped = refl
+
+-- Every run of `fetch` on the memory with scopes ends within the fuel.
+pub fetch-scoped-ends : all-ended 40 (launch-of {M = Scoped pair} pair (fetch 10) empty) ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn empty const Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Scoped.s-ask Dcu.Memory.Scoped.sighted Dcu.Memory.Scoped.logged Dcu.Memory.Scoped.departures Dcu.Memory.Scoped.departed Dcu.Memory.Scoped.others Dcu.Memory.Scoped.firsts Dcu.Memory.Scoped.landed Dcu.Memory.Scoped.s-read Dcu.Memory.Scoped.show Dcu.Memory.Scoped.publish Dcu.Memory.Scoped.held Dcu.Memory.Scoped.keep Dcu.Memory.Scoped.lanes-keeping Dcu.Memory.Scoped.s-came Dcu.Memory.Scoped.s-image Dcu.Memory.Scoped.combines fetch Dcu.Memory.Scoped.orders Dcu.Memory.Scoped.inserts
+fetch-scoped-ends = refl
+
+-- Two writes to one word with no fence between them, each still held back at the end: either may land last, on both
+-- memories. All that was written lands, and a race is a race.
+pub clash-interleave : alike (leaves {M = Interleave} 8 [ 0 ] pair clash empty) [ [ 1 ], [ 2 ] ] ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn vadd-in two vadd-cells const empty Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Interleave.i-ask Dcu.Memory.Interleave.i-came clash
+clash-interleave = refl
+
+-- Every run of `clash` on the interleaving memory ends within the fuel.
+pub clash-interleave-ends : all-ended 8 (launch-of {M = Interleave} pair clash empty) ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn vadd-in two vadd-cells const empty Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Interleave.i-ask Dcu.Memory.Interleave.i-came clash
+clash-interleave-ends = refl
+
+pub clash-scoped : alike (leaves {M = Scoped pair} 12 [ 0 ] pair clash empty) [ [ 1 ], [ 2 ] ] ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn empty const Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Scoped.s-ask Dcu.Memory.Scoped.sighted Dcu.Memory.Scoped.logged Dcu.Memory.Scoped.departures Dcu.Memory.Scoped.departed Dcu.Memory.Scoped.others Dcu.Memory.Scoped.firsts Dcu.Memory.Scoped.landed Dcu.Memory.Scoped.s-read Dcu.Memory.Scoped.show Dcu.Memory.Scoped.publish Dcu.Memory.Scoped.held Dcu.Memory.Scoped.keep Dcu.Memory.Scoped.lanes-keeping Dcu.Memory.Scoped.s-came Dcu.Memory.Scoped.s-image Dcu.Memory.Scoped.combines clash Dcu.Memory.Scoped.orders Dcu.Memory.Scoped.inserts
+clash-scoped = refl
+
+-- Every run of `clash` on the memory with scopes ends within the fuel.
+pub clash-scoped-ends : all-ended 12 (launch-of {M = Scoped pair} pair clash empty) ≡ true
+unfolding alike within leaves snap outcomes all-ended Dcu.Memory.Running.levels Dcu.Memory.Running.beyond Dcu.Memory.Running.next Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended begin X86.Base.Table.get X86.Base.Table.set ofFn empty const Dcu.Memory.Mem.put Dcu.Memory.Mem.puts Dcu.Memory.Mem.words Dcu.Memory.Mem.first Dcu.Base.Event.applied Dcu.Memory.Waves.knock Dcu.Memory.Waves.all-wait Dcu.Memory.Waves.mates Dcu.Memory.Waves.opens Dcu.Memory.Waves.shut Dcu.Base.Word.add Dcu.Base.Word.wrap Dcu.Base.Word.sub Dcu.Base.Word.and Dcu.Base.Word.or Dcu.Base.Word.xor Dcu.Base.Word.eq vadd Dcu.Examples.Kernels.vadd-lane sb Dcu.Examples.Kernels.bring Dcu.Examples.Kernels.bump Dcu.Examples.Kernels.sum-up Dcu.Examples.Kernels.spread lds-sum lds-sum-racy count Dcu.Examples.Kernels.report Dcu.Base.Prog.bind Dcu.Base.Prog.forM Dcu.Base.Prog.request Dcu.Memory.Scoped.s-ask Dcu.Memory.Scoped.sighted Dcu.Memory.Scoped.logged Dcu.Memory.Scoped.departures Dcu.Memory.Scoped.departed Dcu.Memory.Scoped.others Dcu.Memory.Scoped.firsts Dcu.Memory.Scoped.landed Dcu.Memory.Scoped.s-read Dcu.Memory.Scoped.show Dcu.Memory.Scoped.publish Dcu.Memory.Scoped.held Dcu.Memory.Scoped.keep Dcu.Memory.Scoped.lanes-keeping Dcu.Memory.Scoped.s-came Dcu.Memory.Scoped.s-image Dcu.Memory.Scoped.combines clash Dcu.Memory.Scoped.orders Dcu.Memory.Scoped.inserts
+clash-scoped-ends = refl
+
+-- `all-ended` counts the steps. With none to take, a launch stands where it began, at work, though its waves have
+-- nothing left to ask: so this is false, where "no wave waits for good" would be true of it.
+pub none-ended : all-ended {M = Interleave} 0 (launch-of {M = Interleave} pair (λ w. pure tt) empty) ≡ false
+unfolding outcomes Dcu.Memory.Running.levels Dcu.Memory.Running.beyond begin Dcu.Memory.Running.next get ofFn Dcu.Memory.Running.halt Dcu.Memory.Running.done Dcu.Memory.Running.ended all-ended
+none-ended = refl

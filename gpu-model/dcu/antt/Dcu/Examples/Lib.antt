@@ -1,0 +1,10 @@
+-- Copyright 2026
+-- SPDX-License-Identifier: Apache-2.0
+-- Kernels as requests of the memory and as code, and what the checker finds that they do on each memory and
+-- that the code is, wave by wave.
+pub mod Checked
+pub mod Asks
+pub mod Code
+pub mod Compiled
+pub mod Programs
+pub mod Kernels

@@ -1,0 +1,10 @@
+-- The formal model of a Hygon DCU compute device (the GCN wave64 instruction set that DTK's
+-- compilers target), the memory it is verified against, and the proofs. `README.md` says what is
+-- here and what each file claims; `../CLAIM.md` says what is checked and what is not.
+pub mod Base
+pub mod Insn
+pub mod State
+pub mod Exec
+pub mod Memory
+pub mod Examples
+pub mod Theory
