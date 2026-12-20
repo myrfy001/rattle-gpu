@@ -46,3 +46,8 @@ path = "tests/our_tactics_from_outside.rs"
 
 [lints]
 workspace = true
+
+# Windows tells a file from another made at its path by a call that std does not make, and the cache asks that
+# (session/below.rs: whether a folder was replaced).
+[target.'cfg(windows)'.dependencies]
+antt-process-sys = { path = "../antt-process-sys" }

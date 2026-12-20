@@ -10,7 +10,6 @@ publish.workspace = true
 [dependencies]
 antt-cli = { path = "../antt-cli" }
 # the process allocator
-mimalloc.workspace = true
 
 [dev-dependencies]
 antt-elab = { path = "../antt-elab" }
@@ -41,3 +40,8 @@ path = "tests/report.rs"
 
 [lints]
 workspace = true
+
+# The process allocator, wherever mimalloc builds without a C compiler on the machine: on Windows a
+# rustup alone has none, so the system allocator serves there.
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+mimalloc.workspace = true

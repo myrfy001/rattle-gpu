@@ -15,7 +15,6 @@ antt-elab = { path = "../antt-elab" }
 antt-native = { path = "../antt-native" }
 antt-terms = { path = "../antt-terms" }
 antt-text = { path = "../antt-text" }
-mimalloc.workspace = true
 
 # Named for this crate, so that no two packages have a target of one name.
 [[test]]
@@ -32,3 +31,8 @@ path = "tests/vectors.rs"
 
 [lints]
 workspace = true
+
+# The process allocator, wherever mimalloc builds without a C compiler on the machine: on Windows a
+# rustup alone has none, so the system allocator serves there.
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+mimalloc.workspace = true

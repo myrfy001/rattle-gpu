@@ -14,6 +14,532 @@ use std::sync::atomic::Ordering::{Relaxed, Release};
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize};
 use std::sync::{Arc, Mutex};
 
+/// Windows has not these: what the system may do is done here. Linux gives a mapping made with `MAP_NORESERVE` its pages
+/// as they are first touched, and charges nothing for the rest; the tables of this file reserve tens of GiB of which a
+/// check touches little. So `mmap` only reserves, with no access, and notes the range in `lazy`: a vectored handler there
+/// commits the 64 KiB around the first access to it. A mapping is asked for at one address only where it grows a mapping of
+/// this file's own, so a reservation of `lazy`'s that lies there is taken for ours.
+#[cfg(windows)]
+mod libc {
+    pub use ::libc::{c_int, c_void};
+    use std::sync::atomic::Ordering;
+
+    pub const MAP_FAILED: *mut c_void = usize::MAX as *mut c_void;
+    pub const MAP_PRIVATE: c_int = 0;
+    pub const MAP_ANON: c_int = 0;
+    pub const MAP_NORESERVE: c_int = 0;
+    pub const PROT_READ: c_int = 1;
+    pub const PROT_WRITE: c_int = 2;
+    pub const MADV_FREE: c_int = 0;
+    pub const RLIMIT_AS: c_int = 0;
+    pub const RLIMIT_DATA: c_int = 1;
+    pub const _SC_PAGESIZE: c_int = 30;
+    /// Nothing on Windows limits a process's address space, short of the 128 TiB that it has.
+    pub const RLIM_INFINITY: usize = usize::MAX;
+
+    #[repr(C)]
+    pub struct rlimit {
+        pub rlim_cur: usize,
+        pub rlim_max: usize,
+    }
+
+    /// What `VirtualAlloc` asks for, and what `VirtualFree` may do: commit pages, reserve an address range, let pages go,
+    /// or let a reservation go.
+    const COMMIT: u32 = 0x1000;
+    const RESERVE: u32 = 0x2000;
+    const DECOMMIT: u32 = 0x4000;
+    const RELEASE: u32 = 0x8000;
+    /// What `VirtualQuery` calls pages that are committed, and pages that lie in no reservation.
+    const FILLED: u32 = 0x1000;
+    const FREE: u32 = 0x1_0000;
+    const NOACCESS: u32 = 0x01;
+    const READWRITE: u32 = 0x04;
+    /// The page, as everywhere on Windows.
+    const PAGE: usize = 4096;
+    /// The least a reservation is long, the granularity at which Windows places one.
+    const LEAST: usize = 1 << 16;
+
+    /// What `VirtualQuery` says of the pages that lie as its address does.
+    #[derive(Default)]
+    #[repr(C)]
+    struct Pages {
+        base: *mut c_void,
+        allocation: *mut c_void,
+        protect: u32,
+        partition: u16,
+        spare: u16,
+        len: usize,
+        state: u32,
+        access: u32,
+        kind: u32,
+    }
+
+    // SAFETY: the three calls take and return addresses, sizes and flags alone, and write no memory of ours but `Pages`.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn VirtualAlloc(at: *mut c_void, len: usize, how: u32, access: u32) -> *mut c_void;
+        fn VirtualFree(at: *mut c_void, len: usize, how: u32) -> i32;
+        fn VirtualQuery(at: *const c_void, pages: *mut Pages, len: usize) -> usize;
+    }
+
+    // SAFETY: the calls take a handle, bytes and sizes, write to the error output and `written` alone, and the last
+    // ends the process that calls it; the rest read numbers alone.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(which: u32) -> *mut c_void;
+        fn WriteFile(file: *mut c_void, bytes: *const u8, len: usize, written: *mut u32, overlapped: *mut c_void) -> i32;
+        fn TerminateProcess(process: *mut c_void, status: u32) -> i32;
+        fn GetCurrentThreadId() -> u32;
+    }
+
+    /// The reservations whose pages are committed as they are first touched.
+    mod lazy {
+        use std::ffi::c_void;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::Mutex;
+
+        /// Says a line with the numbers in hexadecimal after `head`, when the mappings are told of.
+        unsafe fn told(head: &[u8], nums: &[usize]) {
+            if super::tracing() {
+                // SAFETY: it writes to the error output alone.
+                unsafe { super::said(&super::traced(head, nums)) };
+            }
+        }
+
+        /// How many reservations are remembered. One that finds no place is committed at once instead.
+        const MOST: usize = 256;
+        /// What is committed at a time, the granularity at which Windows places a reservation.
+        const CHUNK: usize = 1 << 16;
+        const COMMIT: u32 = 0x1000;
+        const READWRITE: u32 = 0x04;
+
+        /// Of each reservation its base and its end: `[2 * k]` and `[2 * k + 1]`. A free place has end 0, and `note`
+        /// writes the base before the end, so `touch`, which reads the end first, never pairs one reservation's end
+        /// with another's base.
+        static SPANS: [AtomicUsize; 2 * MOST] = {
+            #[allow(clippy::declare_interior_mutable_const)]
+            const UNSET: AtomicUsize = AtomicUsize::new(0);
+            [UNSET; 2 * MOST]
+        };
+        static PLACES: Mutex<()> = Mutex::new(());
+        /// Whether the handler stands. It reads no memory of ours, so it is written before any reservation is noted.
+        static HANDLER: AtomicBool = AtomicBool::new(false);
+
+        /// What the system says of an exception, as far as `touch` reads it.
+        #[repr(C)]
+        struct Record {
+            code: u32,
+            flags: u32,
+            chain: *mut c_void,
+            address: *mut c_void,
+            count: u32,
+            spare: u32,
+            information: [usize; 15],
+        }
+
+        /// What a vectored handler is given: the record, and the registers of the thread that faulted.
+        #[repr(C)]
+        struct Pointers {
+            record: *const Record,
+            registers: *mut c_void,
+        }
+
+        // SAFETY: the calls take and return addresses, sizes, flags and a handler of this module, and write no memory of
+        // ours but the `Pages` they are given.
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn VirtualAlloc(at: *mut c_void, len: usize, how: u32, access: u32) -> *mut c_void;
+            fn AddVectoredExceptionHandler(
+                first: u32,
+                handler: unsafe extern "system" fn(*mut c_void) -> i32,
+            ) -> *mut c_void;
+        }
+
+        /// Commits the 64 KiB of a reservation of ours that a read or a write touched, and lets the access run again.
+        /// Every other exception goes on to the next handler. It allocates nothing, holds no lock, and touches
+        /// `SPANS` alone.
+        unsafe extern "system" fn touch(given: *mut c_void) -> i32 {
+            /// An access to memory that is not there to be accessed, as a page that is reserved and not committed is.
+            const VIOLATION: u32 = 0xC0000005;
+            /// An access that would run code there. The pages of a reservation hold data.
+            const EXECUTE: usize = 8;
+            /// The access is answered: it runs again.
+            const AGAIN: i32 = -1;
+            const SEARCH: i32 = 0;
+            // SAFETY: the system gives a pointer to its own two pointers.
+            let said = unsafe { (*given.cast::<Pointers>()).record };
+            // SAFETY: `said` points to the system's record of the exception.
+            let record = unsafe { &*said };
+            if record.code != VIOLATION || record.count < 2 || record.information[0] == EXECUTE {
+                return SEARCH;
+            }
+            let at = record.information[1];
+            for k in 0..MOST {
+                let end = SPANS[2 * k + 1].load(Ordering::Acquire);
+                let base = SPANS[2 * k].load(Ordering::Acquire);
+                if end == 0 || at < base || at >= end {
+                    continue;
+                }
+                let from = at & !(CHUNK - 1);
+                // SAFETY: the pages lie in a reservation that `note` made for this file, and committing them changes no
+                // other memory. The system may refuse, and then the check is at its end.
+                let done = !unsafe {
+                    VirtualAlloc(from as *mut c_void, CHUNK.min(end - from), COMMIT, READWRITE)
+                }
+                .is_null();
+                if !done {
+                    // SAFETY: it writes a line to the error output and ends the process; it returns to nothing.
+                    unsafe { super::refused() };
+                }
+                return AGAIN;
+            }
+            // (the mappings are told of: what was touched lies in no reservation of `lazy`)
+            // SAFETY: the system gives the registers of the thread that faulted in its record, and a CONTEXT keeps the
+            // stack pointer at 0x98 and the instruction pointer at 0xF8.
+            let (stack, here) = unsafe {
+                let registers = (*given.cast::<Pointers>()).registers as *const u8;
+                (
+                    registers.add(0x98).cast::<usize>().read_unaligned(),
+                    registers.add(0xF8).cast::<usize>().read_unaligned(),
+                )
+            };
+            // SAFETY: it writes to the error output alone.
+            unsafe {
+                told(b"lazy: fault", &[at, here, stack, super::tid()]);
+                for k in 0..MOST {
+                    let end = SPANS[2 * k + 1].load(Ordering::Relaxed);
+                    if end != 0 {
+                        told(b"lazy: holds", &[SPANS[2 * k].load(Ordering::Relaxed), end]);
+                    }
+                }
+            }
+            SEARCH
+        }
+
+        /// Notes the reservation `[base, end)`, whose pages are to be committed as they are touched. Whether it stands:
+        /// the handler could not be installed, or every place is taken.
+        pub fn note(base: usize, end: usize) -> bool {
+            let Ok(_held) = PLACES.lock() else {
+                // SAFETY: it writes to the error output alone.
+                unsafe { told(b"lazy: no lock", &[base, super::tid()]) };
+                return false;
+            };
+            if !HANDLER.load(Ordering::Acquire) {
+                // SAFETY: it installs `touch`, which commits pages of the reservations noted here and does nothing else.
+                let stood = !unsafe { AddVectoredExceptionHandler(1, touch) }.is_null();
+                HANDLER.store(stood, Ordering::Release);
+                if !stood {
+                    return false;
+                }
+            }
+            let stood = (0..MOST).any(|k| {
+                if SPANS[2 * k + 1].load(Ordering::Relaxed) != 0 {
+                    return false;
+                }
+                SPANS[2 * k].store(base, Ordering::Relaxed);
+                SPANS[2 * k + 1].store(end, Ordering::Release);
+                true
+            });
+            if !stood {
+                // SAFETY: it writes to the error output alone.
+                unsafe { told(b"lazy: no place", &[base, super::tid()]) };
+            }
+            stood
+        }
+
+        /// Whether `[at, end)` lies whole in a reservation of ours.
+        pub fn holds(at: usize, end: usize) -> bool {
+            (0..MOST).any(|k| {
+                let till = SPANS[2 * k + 1].load(Ordering::Acquire);
+                let base = SPANS[2 * k].load(Ordering::Acquire);
+                till != 0 && base <= at && end <= till
+            })
+        }
+
+        /// Where the reservation of ours that begins at `base` ends: 0 where none does.
+        pub fn till_of(base: usize) -> usize {
+            (0..MOST)
+                .filter(|k| SPANS[2 * k].load(Ordering::Acquire) == base)
+                .map(|k| SPANS[2 * k + 1].load(Ordering::Acquire))
+                .find(|till| *till != 0)
+                .unwrap_or(0)
+        }
+
+        /// Takes `[from, end)` out of what is noted, as `munmap` gives it back: a reservation that lies in it is forgotten,
+        /// and one that it cuts is cut to what stays. A reservation cut in the middle leaves its upper part, which is put
+        /// in a place of its own; where there is none, that part `[low, high)` is given back, to be committed at once.
+        ///
+        /// `free` gives the range back to the system, and runs with the lock held, once all of it is taken out of what is
+        /// noted: so no thread maps a reservation where the range lies, and notes it, between the two, to have that note
+        /// taken out by this one late. What it gives: the upper part, and whether `free` did its work.
+        pub fn gone(from: usize, end: usize, free: impl FnOnce() -> bool) -> ((usize, usize), bool) {
+            /// Puts a reservation in the free place `k`.
+            fn put(k: usize, base: usize, till: usize) {
+                SPANS[2 * k].store(base, Ordering::Relaxed);
+                SPANS[2 * k + 1].store(till, Ordering::Release);
+            }
+            let Ok(_held) = PLACES.lock() else {
+                // (nothing waits for the lock then, or a panic left it; what is noted stays, and only matters where a
+                // reservation of this file's own comes to lie again)
+                return ((0, 0), free());
+            };
+            let mut upper = (0, 0);
+            for k in 0..MOST {
+                let till = SPANS[2 * k + 1].load(Ordering::Relaxed);
+                let base = SPANS[2 * k].load(Ordering::Relaxed);
+                if till == 0 || end <= base || till <= from {
+                    continue;
+                }
+                if base < from && till > end {
+                    SPANS[2 * k + 1].store(from, Ordering::Release);
+                    upper = (0..MOST)
+                        .find(|j| SPANS[2 * j + 1].load(Ordering::Relaxed) == 0)
+                        .map_or((end, till), |j| {
+                            put(j, end, till);
+                            (0, 0)
+                        });
+                } else if base < from {
+                    SPANS[2 * k + 1].store(from, Ordering::Release);
+                } else if till > end {
+                    SPANS[2 * k].store(end, Ordering::Relaxed);
+                } else {
+                    SPANS[2 * k + 1].store(0, Ordering::Release);
+                }
+            }
+            let freed = free();
+            (upper, freed)
+        }
+    }
+
+    /// What `GetStdHandle` names the error output by.
+    const ERRORS: u32 = -12i32 as u32;
+
+    /// Whether the mappings are told of on the error output: so `ANTT_WINDOWS_TRACE` asks, read at the first mapping.
+    static TRACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static TRACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+    fn tracing() -> bool {
+        TRACE.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Says `text` on the error output at once, if the mappings are told of. Nothing is allocated and no lock of this
+    /// process is taken.
+    unsafe fn said(text: &[u8]) {
+        if !tracing() {
+            return;
+        }
+        let mut written = 0u32;
+        // A line ends at its newline: what a fixed line holds past it is not said.
+        let len = text.iter().position(|&b| b == b'\n').map_or(text.len(), |at| at + 1);
+        // SAFETY: the handle is the system's, the bytes are the caller's, and there is room for a `u32`.
+        unsafe {
+            WriteFile(GetStdHandle(ERRORS), text.as_ptr(), len, &mut written, std::ptr::null_mut());
+        }
+    }
+
+    /// A line for `said`, said in one call, so that the lines of two threads do not run into each other's: `head`,
+    /// which is at most 15 letters, then each of `nums` (four at most) in hexadecimal, in a field of 16 letters.
+    fn traced(head: &[u8], nums: &[usize]) -> [u8; 96] {
+        let mut bytes = [b' '; 96];
+        bytes[..head.len()].copy_from_slice(head);
+        for (k, &n) in nums.iter().enumerate() {
+            let mut at = 16 * k + 29;
+            let mut shift = 0;
+            loop {
+                bytes[at] = b"0123456789abcdef"[(n >> shift) & 15];
+                shift += 4;
+                if (n >> shift) != 0 && at > 16 * k + 16 {
+                    at -= 1;
+                } else {
+                    break;
+                }
+            }
+        }
+        bytes[16 * nums.len() + 30] = b'\n';
+        bytes
+    }
+
+    /// The number of the thread that calls, to tell the lines of one thread from another's.
+    fn tid() -> usize {
+        // SAFETY: it reads a number of the thread that calls.
+        (unsafe { GetCurrentThreadId() }) as usize
+    }
+
+    /// Says that a page of a reservation could not be had, and ends the process as a check does that met its limit: with
+    /// the status 3. Nothing is allocated, and no lock of this process is taken.
+    unsafe fn refused() {
+        const SAID: &[u8] = b"antt: the system would not commit a page of its memory, and the check cannot go on\n";
+        let mut written = 0u32;
+        // SAFETY: the handle is the system's, the bytes are `SAID`'s, and there is room for a `u32`.
+        unsafe {
+            WriteFile(GetStdHandle(ERRORS), SAID.as_ptr(), SAID.len(), &mut written, std::ptr::null_mut());
+        }
+        // SAFETY: -1 names the process itself, which the call ends.
+        unsafe { TerminateProcess(-1isize as *mut c_void, 3) };
+    }
+
+    /// Zeroed, private, readable and writable memory: anywhere, if `at` is null, and else at `at` or nowhere.
+    pub unsafe fn mmap(
+        at: *mut c_void,
+        len: usize,
+        _prot: c_int,
+        _flags: c_int,
+        _fd: c_int,
+        _off: i64,
+    ) -> *mut c_void {
+        let asked = at as usize;
+        let till = asked.checked_add(len).expect("a mapping past the address space");
+        if TRACED.swap(false, Ordering::Relaxed) {
+            TRACE.store(std::env::var_os("ANTT_WINDOWS_TRACE").is_some(), Ordering::Relaxed);
+        }
+        if asked != 0 && lazy::holds(asked, till) {
+            // SAFETY: it writes to the error output alone.
+            unsafe { said(&traced(b"map-in", &[asked, till, tid()])) };
+            return at;
+        }
+        // SAFETY: where nothing lies, a fresh reservation replaces none, and the system chooses the address if `at` is 0.
+        // Where the caller names an address, the system refuses it if anything is reserved there, as MAP_FIXED_NOREPLACE
+        // does, and gives it as asked: the mappings of this file begin on a multiple of 64 KiB or lie one of `lazy`'s.
+        let base = unsafe { VirtualAlloc(at, len, RESERVE, NOACCESS) };
+        if base.is_null() {
+            // SAFETY: it writes to the error output alone.
+            unsafe { said(&traced(b"map refused", &[asked, len, tid()])) };
+            return MAP_FAILED;
+        }
+        let from = base as usize;
+        // SAFETY: the pages lie in the reservation made just above, and committing them changes no other memory.
+        let committed = || unsafe { commit(from, from + len) };
+        if (asked != 0 && from != asked)
+            || (!lazy::note(from, from + len) && committed().is_null())
+        {
+            // SAFETY: the reservation was made just above, and nothing else holds it.
+            unsafe { VirtualFree(base, 0, RELEASE) };
+            return MAP_FAILED;
+        }
+        // SAFETY: it writes to the error output alone.
+        unsafe { said(&traced(b"map", &[from, from + len, tid()])) };
+        base
+    }
+
+    /// The pages from `from` to `end`, committed at once: `from` if they all were, and else null. This is what Linux's
+    /// `MAP_POPULATE` does, and what stands for laziness where `lazy` has no place.
+    unsafe fn commit(from: usize, end: usize) -> *mut c_void {
+        let mut page = from;
+        while page < end {
+            let mut pages = Pages::default();
+            // SAFETY: it writes `pages` alone.
+            if unsafe { VirtualQuery(page as *const c_void, &mut pages, size_of::<Pages>()) } == 0 {
+                return std::ptr::null_mut();
+            }
+            let till = (pages.base as usize + pages.len).min(end);
+            // SAFETY: the pages lie in a reservation: one made by `mmap` a moment ago. Committing them changes no other
+            // memory, and the pages come zeroed.
+            if unsafe { VirtualAlloc(page as *mut c_void, till - page, COMMIT, READWRITE) }.is_null() {
+                return std::ptr::null_mut();
+            }
+            page = till;
+        }
+        from as *mut c_void
+    }
+
+    /// Where the reservation that began at `first` and holds `from` ends: at the first page that lies in another, or in none.
+    unsafe fn end_of(first: usize, from: usize) -> usize {
+        let mut pages = Pages::default();
+        let mut at = from;
+        // SAFETY: it writes `pages` alone.
+        while unsafe { VirtualQuery(at as *const c_void, &mut pages, size_of::<Pages>()) } != 0
+            && pages.state != FREE
+            && pages.allocation as usize == first
+        {
+            at = pages.base as usize + pages.len;
+        }
+        at
+    }
+
+    /// Gives `[at, at + len)` back, as on Linux; what lies outside it stays. A reservation goes whole where its start is
+    /// given back with all that was asked of it, as each caller does that names its start. The rest of a reservation
+    /// stays: its pages are let go, and read as zero again once touched.
+    pub unsafe fn munmap(at: *mut c_void, len: usize) -> c_int {
+        let from = at as usize;
+        let end = from.saturating_add(len);
+        let mut pages = Pages::default();
+        // SAFETY: it writes `pages` alone.
+        if unsafe { VirtualQuery(at, &mut pages, size_of::<Pages>()) } == 0 || pages.state == FREE {
+            return -1;
+        }
+        let first = pages.allocation as usize;
+        // SAFETY: it writes `pages` alone.
+        let till = unsafe { end_of(first, pages.base as usize + pages.len) };
+        let asked = lazy::till_of(from);
+        let whole = first == from && (if asked == 0 { end + LEAST > till } else { asked <= end });
+        // SAFETY: the pages lie in a mapping that `mmap` made, which is let go here as far as the caller names. It is let
+        // go once what is noted of it is taken out, and before any other thread may map where it lay: `gone` holds its
+        // lock over both.
+        let ((low, high), done) = lazy::gone(from, if whole { till } else { end }, || {
+            // SAFETY: the pages lie in a mapping that `mmap` made, which is let go here as far as the caller names.
+            let done = unsafe {
+                if whole {
+                    VirtualFree(at, 0, RELEASE)
+                } else {
+                    VirtualFree(at, len.min(till - from), DECOMMIT)
+                }
+            };
+            done != 0
+        });
+        if !done {
+            return -1;
+        }
+        // SAFETY: it writes to the error output alone.
+        unsafe { said(&traced(if whole { b"unmap whole" } else { b"unmap part" }, &[from, end, till, tid()])) };
+        if low < high {
+            // SAFETY: the pages lie in the reservation that stays, and committing them changes no other memory.
+            unsafe { commit(low, high) };
+        }
+        0
+    }
+
+    /// Linux lets the whole pages of the range go, and they read as zero when they come back. Those of a reservation of
+    /// `lazy`'s are let go indeed, and come back as they are touched; the others are written over with zeros, which is
+    /// as much as a caller that lets pages go allows.
+    pub unsafe fn madvise(at: *mut c_void, len: usize, _how: c_int) -> c_int {
+        let end = (at as usize).saturating_add(len) & !(PAGE - 1);
+        let mut page = ((at as usize) + PAGE - 1) & !(PAGE - 1);
+        let mut pages = Pages::default();
+        while page < end {
+            // SAFETY: it writes `pages` alone.
+            if unsafe { VirtualQuery(page as *const c_void, &mut pages, size_of::<Pages>()) } == 0 {
+                break;
+            }
+            let till = (pages.base as usize + pages.len).min(end);
+            if pages.state == FILLED {
+                if lazy::holds(page, till) {
+                    // SAFETY: pages of a reservation of `lazy`'s, which nothing reads from now on and which is committed
+                    // again as it is touched.
+                    unsafe { VirtualFree(page as *mut c_void, till - page, DECOMMIT) };
+                    // SAFETY: it writes to the error output alone.
+                    unsafe { said(&traced(b"let go", &[page, till, tid()])) };
+                } else {
+                    // SAFETY: the caller names memory that it alone holds and may set to zero.
+                    unsafe { std::ptr::with_exposed_provenance_mut::<u8>(page).write_bytes(0, till - page) };
+                }
+            }
+            page = till;
+        }
+        0
+    }
+
+    pub unsafe fn getrlimit(_of: c_int, limit: *mut rlimit) -> c_int {
+        // SAFETY: it writes to `limit` alone, as the caller promises there is room for.
+        unsafe { (*limit).rlim_cur = RLIM_INFINITY };
+        0
+    }
+
+    /// The page size, which is 4 KiB on every Windows that this builds for.
+    pub unsafe fn sysconf(_name: c_int) -> i64 {
+        4096
+    }
+}
+
 /// The bytes that the process may map: of address space, or of data if that is less.
 pub fn address_space() -> usize {
     let most = [libc::RLIMIT_AS, libc::RLIMIT_DATA].map(|of| {

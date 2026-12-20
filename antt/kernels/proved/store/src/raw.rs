@@ -12,12 +12,16 @@
 
 #[cfg(miri)]
 mod miri;
+#[cfg(windows)]
+mod windows;
 #[cfg(test)]
 mod tests;
 
 use super::hint;
 #[cfg(miri)]
 use miri::{madvise, mmap, munmap};
+#[cfg(windows)]
+use windows::{madvise, mmap, munmap};
 
 const OPEN: u64 = 8 << 8;
 const FULL: u64 = 1 << 13;
@@ -56,7 +60,7 @@ pub struct Cells {
     clean: usize,
 }
 
-#[cfg(not(miri))]
+#[cfg(not(any(miri, windows)))]
 unsafe extern "C" {
     fn mmap(at: usize, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> usize;
     fn munmap(at: usize, len: usize) -> i32;

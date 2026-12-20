@@ -453,14 +453,45 @@ fn build_stamp() -> &'static (String, Option<String>) {
 /// `/proc/self/exe` opens that file even after a rebuild has put another at its path. `Err`: why
 /// there is none to read, and what to do about it.
 fn linker_build_id() -> Result<String, String> {
-    let mut exe = std::fs::File::open("/proc/self/exe").map_err(|e| {
-        format!("it cannot open its own executable to read the build id (/proc/self/exe: {e}). antt finds its executable through /proc, as on Linux: on a system without it there is no cache")
-    })?;
-    build_id_of(&mut exe).ok_or_else(|| {
-        "its executable has no build id that antt can read, which is the one a linker writes into a 64-bit little-endian ELF file. antt's cargo build asks for one on Linux (crates/antt/build.rs); under another build system, pass -Wl,--build-id to the compiler driver that links".to_string()
-    })
+    #[cfg(windows)]
+    return windows_build_id();
+    #[cfg(not(windows))]
+    {
+        let mut exe = std::fs::File::open("/proc/self/exe").map_err(|e| {
+            format!("it cannot open its own executable to read the build id (/proc/self/exe: {e}). antt finds its executable through /proc, as on Linux: on a system without it there is no cache")
+        })?;
+        build_id_of(&mut exe).ok_or_else(|| {
+            "its executable has no build id that antt can read, which is the one a linker writes into a 64-bit little-endian ELF file. antt's cargo build asks for one on Linux (crates/antt/build.rs); under another build system, pass -Wl,--build-id to the compiler driver that links".to_string()
+        })
+    }
 }
 
+/// Windows' stand-in for the linker's build id, which its linker writes into no note: the contents of the running
+/// executable, hashed twice over, each time behind a byte of its own, and the two 64-bit answers in hex. `/proc/self/exe`
+/// has no counterpart either, so the file is taken from the path the process was started from: Windows keeps that file
+/// as the image that runs, and lets no other be put in its place while it does.
+#[cfg(windows)]
+fn windows_build_id() -> Result<String, String> {
+    use std::hash::Hasher;
+    let own = |what: &str, e: std::io::Error| format!("it cannot {what} its own executable ({e})");
+    let path = std::env::current_exe().map_err(|e| format!("it cannot find its own executable ({e})"))?;
+    let mut file = std::fs::File::open(&path).map_err(|e| own("open", e))?;
+    let mut both = [(0u8, std::collections::hash_map::DefaultHasher::new()), (1u8, std::collections::hash_map::DefaultHasher::new())];
+    for (first, hasher) in both.iter_mut() {
+        hasher.write(&[*first]);
+    }
+    let mut block = vec![0u8; 1 << 20];
+    loop {
+        let read = std::io::Read::read(&mut file, &mut block).map_err(|e| own("read", e))?;
+        if read == 0 {
+            break;
+        }
+        both.iter_mut().for_each(|(_, hasher)| hasher.write(&block[..read]));
+    }
+    Ok(both.iter().map(|(_, hasher)| format!("{:016x}", hasher.finish())).collect())
+}
+
+#[cfg_attr(windows, allow(dead_code))]
 /// The GNU build id of a 64-bit little-endian ELF file, in hex; `None` for any other file, for one
 /// linked without a build id, and for one whose headers do not hold together. It is the note
 /// named `GNU` of type 3 in a `PT_NOTE` segment. Three reads where the first such segment holds it:
@@ -517,6 +548,7 @@ fn build_id_of(file: &mut (impl std::io::Read + std::io::Seek)) -> Option<String
     None
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 /// The build id among `notes`. Each note has the lengths of its name and its contents and its type, four bytes each,
 /// then the name and the contents, each followed by padding up to an offset that is a multiple of `to`.
 fn build_id_among(notes: &[u8], to: usize) -> Option<String> {

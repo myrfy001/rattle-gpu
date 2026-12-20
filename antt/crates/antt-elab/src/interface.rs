@@ -17,9 +17,42 @@ pub use antt_formats::archive::listed;
 use antt_formats::archive::{AGAIN, places, summed};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
+#[cfg(unix)]
 use std::os::unix::fs::FileExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+
+/// `read_exact_at`, which Windows has not: the same, from reads at a place. Each read takes the file as it is, wherever
+/// another thread's pointer stands.
+#[cfg(windows)]
+trait ReadExactAt {
+    fn read_exact_at(&self, to: &mut [u8], at: u64) -> std::io::Result<()>;
+}
+
+#[cfg(windows)]
+impl ReadExactAt for std::fs::File {
+    fn read_exact_at(&self, mut to: &mut [u8], mut at: u64) -> std::io::Result<()> {
+        use std::os::windows::fs::FileExt as _;
+        while !to.is_empty() {
+            match self.seek_read(to, at) {
+                Ok(0) => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "the file ended",
+                    ));
+                }
+                Ok(n) => {
+                    let rest = std::mem::take(&mut to);
+                    to = &mut rest[n..];
+                    at += n as u64;
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+}
 
 /// An interface as an [`Archive`]. Its sum is believed: each part has checksums of its own, to which it is held as it is read.
 #[derive(Debug)]

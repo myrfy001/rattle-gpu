@@ -14,14 +14,57 @@ pub fn exit_now(code: u8) -> ! {
     unsafe { libc::_exit(i32::from(code)) }
 }
 
+/// What `signal` gives back where it refused.
+#[cfg(not(windows))]
+const REFUSED: libc::sighandler_t = libc::SIG_ERR;
+/// The same. Windows names it an `int`.
+#[cfg(windows)]
+const REFUSED: libc::sighandler_t = libc::SIG_ERR as libc::sighandler_t;
+
+/// Windows' four calls about a handle, by which the two questions below about a process, and one about a file, are answered.
+/// They are in no crate that this builds with.
+#[cfg(windows)]
+mod system {
+    use std::ffi::c_void;
+
+    // SAFETY: the calls take plain numbers and a handle that the caller holds, and write the one struct that they are given.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        pub fn OpenProcess(asked: u32, inherited: i32, of: u32) -> *mut c_void;
+        pub fn GetExitCodeProcess(held: *mut c_void, ended: *mut u32) -> i32;
+        pub fn CloseHandle(held: *mut c_void) -> i32;
+        pub fn GetFileInformationByHandle(held: *mut c_void, said: *mut Information) -> i32;
+    }
+
+    /// What the last of them says of a file.
+    #[repr(C)]
+    pub struct Information {
+        pub attributes: u32,
+        pub made: [u32; 2],
+        pub read: [u32; 2],
+        pub written: [u32; 2],
+        pub volume: u32,
+        pub size: [u32; 2],
+        pub links: u32,
+        pub number: [u32; 2],
+    }
+}
+
 /// Install `handler` for `sig` (SIG_IGN, SIG_DFL or a function), asserting in debug builds that the
 /// kernel accepted it.
 fn set_signal(sig: libc::c_int, handler: libc::sighandler_t) {
     // SAFETY: signal(2) with a valid disposition; installing one has no memory preconditions
     // (what a HANDLER may do is argued where the handler is defined).
     let previous = unsafe { libc::signal(sig, handler) };
-    debug_assert_ne!(previous, libc::SIG_ERR, "signal({sig}) refused");
+    debug_assert_ne!(previous, REFUSED, "signal({sig}) refused");
 }
+
+/// What the aborting thread finds where the system left its refusal: Linux's `errno` holds ENOMEM, and Windows' last error
+/// holds ERROR_NOT_ENOUGH_MEMORY, where the heap says so.
+#[cfg(not(windows))]
+const OUT_OF_MEMORY: i32 = libc::ENOMEM;
+#[cfg(windows)]
+const OUT_OF_MEMORY: i32 = 8;
 
 /// From now on, a thread that aborts the process while its `errno` says "out of memory" writes `says` to standard error
 /// and ends the process with status `code`, where the process would die of SIGABRT (a shell shows that as 134).
@@ -50,12 +93,12 @@ pub fn exit_where_memory_ran_out(code: u8, says: &'static str) {
     }
     extern "C" fn on_abort(_: libc::c_int) {
         // (it reads the calling thread's errno and allocates nothing)
-        let refused = std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOMEM);
+        let refused = std::io::Error::last_os_error().raw_os_error() == Some(OUT_OF_MEMORY);
         if refused && let Some((code, says)) = ENDS.get() {
             // SAFETY: write and _exit are async-signal-safe (OnceLock::get is an acquire load of an initialized
             // cell); `says` is a static string, read for its own length; _exit never returns.
             unsafe {
-                libc::write(2, says.as_ptr().cast(), says.len());
+                libc::write(2, says.as_ptr().cast(), says.len() as _);
                 libc::_exit(i32::from(*code));
             }
         }
@@ -82,23 +125,81 @@ pub fn no_huge_pages() {
     }
 }
 
-/// Whether another process group is in the foreground of standard error's terminal.
+/// Whether another process group is in the foreground of standard error's terminal. Windows has no such groups.
 pub fn is_a_background_job() -> bool {
-    // SAFETY: both calls take and return plain numbers and touch no memory of ours.
-    let (in_front, own) = unsafe { (libc::tcgetpgrp(libc::STDERR_FILENO), libc::getpgrp()) };
-    in_front != -1 && in_front != own
+    #[cfg(windows)]
+    {
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        // SAFETY: both calls take and return plain numbers and touch no memory of ours.
+        let (in_front, own) = unsafe { (libc::tcgetpgrp(libc::STDERR_FILENO), libc::getpgrp()) };
+        in_front != -1 && in_front != own
+    }
 }
 
 /// Whether a process with this id exists right now (`kill(pid, 0)`: no signal is sent). A process
 /// of another user's counts as existing (EPERM).
 pub fn pid_alive(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
-        return false;
-    };
-    if pid <= 0 {
+    if pid == 0 {
         return false;
     }
-    // SAFETY: kill with signal 0 performs only the existence and permission check.
-    let r = unsafe { libc::kill(pid, 0) };
-    r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    #[cfg(windows)]
+    {
+        // To ask how a process ended, and nothing more.
+        const ASK: u32 = 0x1000;
+        /// What a process that has not ended says.
+        const ACTIVE: u32 = 259;
+        // ERROR_ACCESS_DENIED: to ask about a process of another user's is refused.
+        const REFUSED: i32 = 5;
+        // SAFETY: it takes plain numbers and returns a handle, or null.
+        let held = unsafe { system::OpenProcess(ASK, 0, pid) };
+        if held.is_null() {
+            return std::io::Error::last_os_error().raw_os_error() == Some(REFUSED);
+        }
+        let mut ended: u32 = 0;
+        // SAFETY: the handle is the one just got, and the call writes `ended` alone.
+        let asked = unsafe { system::GetExitCodeProcess(held, &mut ended) };
+        // SAFETY: the handle is closed once, here, and not used after.
+        unsafe { system::CloseHandle(held) };
+        asked != 0 && ended == ACTIVE
+    }
+    #[cfg(not(windows))]
+    {
+        let Ok(pid) = libc::pid_t::try_from(pid) else {
+            return false;
+        };
+        if pid <= 0 {
+            return false;
+        }
+        // SAFETY: kill with signal 0 performs only the existence and permission check.
+        let r = unsafe { libc::kill(pid, 0) };
+        r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+}
+
+/// Windows' number of a file, by an open handle: its volume, and the number that the volume gives to no other file while
+/// this one is open. So a file that was replaced under its path is told from its replacement.
+#[cfg(windows)]
+pub fn file_number(held: &std::fs::File) -> Option<(u32, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    let mut said = system::Information {
+        attributes: 0,
+        made: [0; 2],
+        read: [0; 2],
+        written: [0; 2],
+        volume: 0,
+        size: [0; 2],
+        links: 0,
+        number: [0; 2],
+    };
+    // SAFETY: the handle is live, as `held` is, and the call writes `said` alone.
+    let asked = unsafe { system::GetFileInformationByHandle(held.as_raw_handle(), &mut said) };
+    (asked != 0).then(|| {
+        (
+            said.volume,
+            u64::from(said.number[1]) << 32 | u64::from(said.number[0]),
+        )
+    })
 }

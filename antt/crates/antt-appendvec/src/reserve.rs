@@ -11,6 +11,99 @@
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// Windows has not these: what the system may do is done here. A reservation is what Windows reserves, with no access, and
+/// `mprotect` commits a part of it: the same laziness, by the system's own two steps.
+#[cfg(windows)]
+mod libc {
+    pub use ::libc::{c_int, c_void};
+
+    /// The paging file is too small for what was committed: the refusal that stands for Linux's ENOMEM.
+    pub const ENOMEM: i32 = 1455;
+    pub const MAP_FAILED: *mut c_void = usize::MAX as *mut c_void;
+    pub const MAP_PRIVATE: c_int = 0;
+    pub const MAP_ANONYMOUS: c_int = 0;
+    pub const PROT_NONE: c_int = 0;
+    pub const PROT_READ: c_int = 1;
+    pub const PROT_WRITE: c_int = 2;
+    pub const RLIMIT_AS: c_int = 0;
+    /// Nothing on Windows limits a process's address space, short of the 128 TiB that it has.
+    pub const RLIM_INFINITY: usize = usize::MAX;
+    pub const _SC_PAGESIZE: c_int = 30;
+
+    #[repr(C)]
+    pub struct rlimit {
+        pub rlim_cur: usize,
+        pub rlim_max: usize,
+    }
+
+    const COMMIT: u32 = 0x1000;
+    const RESERVE: u32 = 0x2000;
+    const RELEASE: u32 = 0x8000;
+    const NOACCESS: u32 = 0x01;
+    const READWRITE: u32 = 0x04;
+
+    // SAFETY: the two calls take and return addresses, sizes and flags alone, and touch no memory of ours.
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn VirtualAlloc(at: *mut c_void, len: usize, how: u32, access: u32) -> *mut c_void;
+        fn VirtualFree(at: *mut c_void, len: usize, how: u32) -> i32;
+    }
+
+    /// Address space at an address of the system's choosing: with no access, where `prot` is `PROT_NONE`, and committed and
+    /// readable-writable elsewhere (Miri's case). It replaces nothing.
+    pub unsafe fn mmap(
+        at: *mut c_void,
+        len: usize,
+        prot: c_int,
+        _flags: c_int,
+        _fd: c_int,
+        _off: i64,
+    ) -> *mut c_void {
+        let (how, access) = if prot == PROT_NONE {
+            (RESERVE, NOACCESS)
+        } else {
+            (RESERVE | COMMIT, READWRITE)
+        };
+        // SAFETY: as the last line says. The system may refuse.
+        let base = unsafe { VirtualAlloc(at, len, how, access) };
+        if base.is_null() {
+            MAP_FAILED
+        } else {
+            base
+        }
+    }
+
+    /// Makes pages of a reservation readable and writable, by committing them.
+    pub unsafe fn mprotect(at: *mut c_void, len: usize, _prot: c_int) -> c_int {
+        // SAFETY: the pages lie in a reservation that `mmap` made, so committing them changes no other memory.
+        if unsafe { VirtualAlloc(at, len, COMMIT, READWRITE) }.is_null() {
+            -1
+        } else {
+            0
+        }
+    }
+
+    pub unsafe fn munmap(at: *mut c_void, _len: usize) -> c_int {
+        // SAFETY: `at` is the start of a reservation that `mmap` made, which is given back whole here.
+        if unsafe { VirtualFree(at, 0, RELEASE) } == 0 {
+            -1
+        } else {
+            0
+        }
+    }
+
+    pub unsafe fn getrlimit(_of: c_int, limit: *mut rlimit) -> c_int {
+        // SAFETY: it writes to `limit` alone, as the caller promises there is room for.
+        unsafe { (*limit).rlim_cur = RLIM_INFINITY };
+        0
+    }
+
+    /// The page size, which is 4 KiB on every Windows that this builds for.
+    pub unsafe fn sysconf(_name: c_int) -> i64 {
+        4096
+    }
+}
+
 /// How much of the reservation is made writable at a time: large enough that the system call
 /// is rare (one per 64 MiB written), small enough that commit charge tracks use.
 const CHUNK: usize = 64 << 20;
@@ -58,10 +151,12 @@ impl std::fmt::Display for ReserveError {
                     f,
                     " of address space: {}{}",
                     std::io::Error::from_raw_os_error(errno),
-                    if errno == libc::ENOMEM {
-                        " — an address-space limit such as ulimit -v is the usual cause"
-                    } else {
+                    if errno != libc::ENOMEM {
                         ""
+                    } else if cfg!(windows) {
+                        " — the commit limit, the machine's memory and its paging file, is the usual cause"
+                    } else {
+                        " — an address-space limit such as ulimit -v is the usual cause"
                     }
                 )
             }
