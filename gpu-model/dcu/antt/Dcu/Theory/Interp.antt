@@ -4,7 +4,7 @@
 -- nothing moves the wave on to the state it gives. One that asks shows its request, and the run goes on from where
 -- the instruction leaves the wave. A load or a store of a wave with the one lane 0 at work is one request. With these
 -- a code is shown to be a kernel without running it: `Straight` uses them to show that the code of any straight-line
--- program for one lane is the program, and `Vadd` and `Sb` stand on that. At the end, what each of the 25 instruction
+-- program for one lane is the program, and `Vadd` and `Sb` stand on that. At the end, what each of the 26 instruction
 -- forms does to the wave, for every operand and every state.
 from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, bit_and
 from native.Nat use mul-div_cancel_left, mul-mod_right
@@ -16,19 +16,19 @@ use Dcu.Base.Event.{
 }
 use Dcu.Base.Prog.{Prog, Work, bind, pure, request, stuck, ◌>>=◌, ◌>>◌}
 use Dcu.Base.Prog.Prog.{ask}
-use Dcu.Base.Word.{Word, add, has, high, low, pair}
+use Dcu.Base.Word.{Word, add, has, high, low, mul as w-mul, pair}
 use Dcu.Exec.Interp.{
   at, ends, first, holds, load-lanes, lanes-put, meaning, onward, run, step-at, store-lanes, atomic-lanes,
 }
-use Dcu.Insn.Arith.{alu, carried, tested}
+use Dcu.Insn.Arith.{alu, carried, nonzero, salu, tested}
 use Dcu.Insn.Insn.{
-  Cmp, Cond, Cond.{scc0, scc1, execz, execnz}, Dst.{sgpr}, Dst64.{dpair, exec-to, vcc-to}, Insn,
+  Cmp, Cond, Cond.{scc0, scc1, vccz, vccnz, execz, execnz}, Dst.{sgpr}, Dst64.{dpair, exec-to, vcc-to}, Insn,
   Insn.{
-    s-alu, s-add-u32, s-addc-u32, s-mov-b32, s-cmp, s-mov-b64, s-and-saveexec, s-branch, s-cbranch, s-fence,
-    s-waitcnt, s-barrier, s-nop, s-endpgm, s-load-dwordx2, v-alu, v-add-co-u32, v-addc-co-u32, v-mov-b32, v-cmp,
-    v-cndmask-b32, v-readfirstlane-b32, v-load-dword, v-store-dword, v-atomic,
+    s-alu, s-mul-i32, s-add-u32, s-addc-u32, s-mov-b32, s-cmp, s-mov-b64, s-and-saveexec-b64, s-branch, s-cbranch,
+    s-fence, s-waitcnt, s-barrier, s-nop, s-endpgm, s-load-dwordx2, v-alu, v-add-co-u32, v-addc-co-u32, v-mov-b32,
+    v-cmp, v-cndmask-b32, v-readfirstlane-b32, v-load-dword, v-store-dword, v-atomic,
   },
-  Op, Src, Src64, VSrc,
+  SOp, SOp.{and, andn, ashr, lshl, lshr, or, xor}, Op, Src, Src64, Src64.{spair}, VSrc, op-of,
 }
 use Dcu.State.State.{State, active, address, bit, lane, mask, place, put, put64, put-lane, src, src64, vsrc}
 
@@ -159,11 +159,37 @@ ask-alike e f g h = ap (ask e) (fun_ext h)
 -- interpreter, with what its helpers do written out where the destination is a scalar register or VCC and EXEC: its
 -- proof term is `refl`, and nothing here says that the device does the same.
 
--- `s_alu`: `s[n]` takes `a op b`, and the wave goes on to the next instruction.
-pub alu-show : (op : Op) (n : Nat) (a b : Src) (s : State) →
-    meaning (s-alu op (sgpr n) a b) s ≡ pure (record s { pc = suc s.pc; sgpr = set s.sgpr n (alu op (src s a) (src s b)) })
-unfolding meaning onward put set
-alu-show op n a b s = refl
+-- `s_and_b32` to `s_ashr_i32`: `s[n]` takes `a op b` as the scalar arithmetic has it (`Arith.salu`, said apart from the
+-- interpreter, so that `salu` and the `Op` that `op-of` names are held to it), `scc` says whether that is not 0, and
+-- the wave goes on to the next instruction.
+pub alu-show : (op : SOp) (n : Nat) (a b : Src) (s : State) →
+    meaning (s-alu op (sgpr n) a b) s ≡ pure
+      (record s { pc = suc s.pc; sgpr = set s.sgpr n (salu op (src s a) (src s b));
+        scc = nonzero (salu op (src s a) (src s b)) })
+unfolding meaning Dcu.Exec.Interp.flagged onward put set op-of salu alu nonzero
+alu-show and n a b s = refl
+alu-show or n a b s = refl
+alu-show xor n a b s = refl
+alu-show andn n a b s = refl
+alu-show lshl n a b s = refl
+alu-show lshr n a b s = refl
+alu-show ashr n a b s = refl
+
+-- What `nonzero` says of 0 and of 1. `alu-show` says `scc` by `nonzero` itself, so a `nonzero` that said anything
+-- would do there: these two hold it.
+pub nonzero-0 : nonzero 0 ≡ false
+unfolding nonzero Dcu.Base.Word.eq
+nonzero-0 = refl
+
+pub nonzero-1 : nonzero 1 ≡ true
+unfolding nonzero Dcu.Base.Word.eq
+nonzero-1 = refl
+
+-- `s_mul_i32`: `s[n]` takes the low word of the product, as `Word.mul` has it, and `scc` stays.
+pub mul-show : (n : Nat) (a b : Src) (s : State) →
+    meaning (s-mul-i32 (sgpr n) a b) s ≡ pure (record s { pc = suc s.pc; sgpr = set s.sgpr n (w-mul (src s a) (src s b)) })
+unfolding meaning onward put set alu
+mul-show n a b s = refl
 
 -- `s_add_u32`: `s[n]` takes the sum, and `scc` says whether it went past a word.
 pub add-show : (n : Nat) (a b : Src) (s : State) →
@@ -204,6 +230,11 @@ pub mov64-pair-show : (n : Nat) (a : Src64) (s : State) →
 unfolding meaning onward put64 set
 mov64-pair-show n a s = refl
 
+-- What a pair of SGPRs holds as one register of 64 bits: `s[n]` the low word and `s[n + 1]` the high.
+pub src64-pair-show : (n : Nat) (s : State) → src64 s (spair n) ≡ pair (get s.sgpr (suc n)) (get s.sgpr n)
+unfolding src64
+src64-pair-show n s = refl
+
 -- `s_cmp`: `scc` says whether `a c b`, the first operand against the second. Nothing else moves but the place in the
 -- code.
 pub cmp-show : (c : Cmp) (a b : Src) (s : State) →
@@ -211,12 +242,14 @@ pub cmp-show : (c : Cmp) (a b : Src) (s : State) →
 unfolding meaning Dcu.Exec.Interp.flagged onward
 cmp-show c a b s = refl
 
--- `s_and_saveexec`: the pair `s[n] s[n + 1]` takes EXEC, EXEC takes EXEC and `a`, and the lanes at work follow.
+-- `s_and_saveexec_b64`: the pair `s[n] s[n + 1]` takes EXEC, EXEC takes EXEC and `a`, the lanes at work follow, and
+-- `scc` says whether any lane is left at work.
 pub saveexec-show : (n : Nat) (a : Src64) (s : State) →
-    meaning (s-and-saveexec n a) s ≡ pure
+    meaning (s-and-saveexec-b64 n a) s ≡ pure
       (record s { pc = suc s.pc; sgpr = set (set s.sgpr n (low s.exec)) (suc n) (high s.exec);
-        exec = bit_and s.exec (src64 s a); live = active (bit_and s.exec (src64 s a)) })
-unfolding meaning onward put64 set src64 active
+        exec = bit_and s.exec (src64 s a); live = active (bit_and s.exec (src64 s a));
+        scc = if bit_and s.exec (src64 s a) == 0 then false else true })
+unfolding meaning Dcu.Exec.Interp.flagged onward put64 set src64 active
 saveexec-show n a s = refl
 
 -- `s_branch`: the wave goes on at the instruction of index `at`. Nothing else moves.
@@ -224,7 +257,7 @@ pub branch-show : (i : Nat) (s : State) → meaning (s-branch i) s ≡ pure (rec
 unfolding meaning
 branch-show i s = refl
 
--- What a conditional branch waits for: `scc` clear, `scc` set, no lane at work, some lane at work.
+-- What a conditional branch waits for: `scc` clear, `scc` set, VCC clear, VCC set, no lane at work, some lane at work.
 pub holds-scc0 : (s : State) → holds scc0 s ≡ (if s.scc then false else true)
 unfolding holds
 holds-scc0 s = refl
@@ -232,6 +265,14 @@ holds-scc0 s = refl
 pub holds-scc1 : (s : State) → holds scc1 s ≡ s.scc
 unfolding holds
 holds-scc1 s = refl
+
+pub holds-vccz : (s : State) → holds vccz s ≡ (if s.vcc == 0 then true else false)
+unfolding holds
+holds-vccz s = refl
+
+pub holds-vccnz : (s : State) → holds vccnz s ≡ (if s.vcc == 0 then false else true)
+unfolding holds
+holds-vccnz s = refl
 
 pub holds-execz : (s : State) → holds execz s ≡ (if s.exec == 0 then true else false)
 unfolding holds

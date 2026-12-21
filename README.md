@@ -20,7 +20,7 @@ This repository contains several major artifacts:
 | [`rattle/`](rattle/README.md) | The Rattle language: its compiler, program logic, standard library and examples |
 | [`antt/`](antt/README.md) | AnTT, the dependent type theory and proof assistant in which contracts and proofs are written |
 | [`x86-model/`](x86-model/README.md) | A formal model of x86 processors and Linux processes, in both Lean and AnTT |
-| [`gpu-model/`](gpu-model/README.md) | A formal model of a GPU compute device, in AnTT, written with a Hygon DCU in mind and not compared with any Hygon document or device, with kernels checked and proved against it. Not part of Anthropic's release |
+| [`gpu-model/`](gpu-model/README.md) | A formal model of the compute device of a Hygon DCU, the K500SM, in AnTT: the integer instructions of gfx928, with the meanings that AMD's ISA manual gives the instructions of those names on CDNA2. Not compared with the device. Kernels are checked and proved against it. Not part of Anthropic's release |
 
 ## Overview
 
@@ -65,7 +65,7 @@ The compiler itself is [bootstrapped directly from AnTT](rattle/README.md#bootst
 - To learn AnTT, read [the primer](antt/docs/primer.md).
 - To work with an AI model, give it [the two skills](skills). They follow the Agent Skills format, so you can copy them into your tool's folder of skills.
 - To run binaries on the x86 processor model, follow [its build instructions](x86-model/README.md#building) and look at [the demo applications](x86-model/x86-examples/README.md).
-- To look at the GPU model, read [gpu-model/README.md](gpu-model/README.md) and [what it claims and what it does not](gpu-model/dcu/CLAIM.md). It needs only the AnTT checker.
+- To look at the GPU model, read [gpu-model/README.md](gpu-model/README.md), [what it claims and what it does not](gpu-model/dcu/CLAIM.md) and [what it takes from where](gpu-model/dcu/SOURCES.md). It needs only the AnTT checker.
 
 ## Security considerations
 
@@ -77,7 +77,7 @@ The compiler itself is [bootstrapped directly from AnTT](rattle/README.md#bootst
 - A check does not defend against hostile build files or forged caches. Do not share AnTT's or Bazel's cache with people or jobs that you do not trust.
 - Rattle makes no guarantees for a program that's built without proofs.
 - The scripts under `tools` and `tests` folders are for trusted input only.
-- The GPU model under `gpu-model/` is not part of the release and has not been audited. Its theorems are about a model that has not been compared with a Hygon DCU or with Hygon's documentation, and it is not connected to Rattle: [gpu-model/dcu/CLAIM.md](gpu-model/dcu/CLAIM.md) says what is checked and what is not.
+- The GPU model under `gpu-model/` is not part of the release and has not been audited. Its theorems are about a model aimed at the Hygon DCU K500SM whose instruction meanings were read from AMD's manual for another chip; it has not been compared with a Hygon DCU or with Hygon's documentation, and it is not connected to Rattle: [gpu-model/dcu/CLAIM.md](gpu-model/dcu/CLAIM.md) says what is checked and what is not.
 
 ## Open questions
 

@@ -10,8 +10,10 @@ use Dcu.Base.Word.{
 }
 use Dcu.Insn.Insn.{
   Cmp, Cmp.{eq, neq, lt, le, gt, ge, slt, sle, sgt, sge}, Op, Op.{add, sub, mul, min, max, and, or, xor, andn, lshl, lshr, ashr},
+  SOp, SOp.{and as s-and, or as s-or, xor as s-xor, andn as s-andn, lshl as s-lshl, lshr as s-lshr, ashr as s-ashr},
 }
 
+-- What a vector instruction's arithmetic does to words.
 unfoldable pub alu : Op → Word → Word → Word
 alu add a b = w-add a b
 alu sub a b = w-sub a b
@@ -25,6 +27,22 @@ alu andn a b = w-and (w-not a) b
 alu lshl a b = w-shl a b
 alu lshr a b = w-shr a b
 alu ashr a b = w-ashr a b
+
+-- What a scalar instruction's arithmetic does to words: the same as that of the vector instruction of the same name,
+-- whose constructors have the same names too, so the scalar ones here have `s-` in front. A scalar `s_andn2_b32` is
+-- `a & ~b`, which is this with the operands apart; `tests/gfx928.py` turns them.
+unfoldable pub salu : SOp → Word → Word → Word
+salu s-and a b = w-and a b
+salu s-or a b = w-or a b
+salu s-xor a b = w-xor a b
+salu s-andn a b = w-and (w-not a) b
+salu s-lshl a b = w-shl a b
+salu s-lshr a b = w-shr a b
+salu s-ashr a b = w-ashr a b
+
+-- Whether a word is not 0: what `s_and_b32` to `s_ashr_i32` say in `scc` of their result.
+unfoldable pub nonzero : Word → Bool
+nonzero a = if w-eq a 0 then false else true
 
 unfoldable pub tested : Cmp → Word → Word → Bool
 tested eq a b = w-eq a b

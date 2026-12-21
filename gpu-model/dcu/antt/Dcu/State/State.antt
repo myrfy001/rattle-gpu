@@ -4,7 +4,7 @@
 -- work. A register that nothing wrote holds 0. `entry` is the wave as a launch makes it.
 use X86.Base.Table.{Table, get, ofFn, set}
 use X86.Init.{Bool, List, Nat, Option, eqNat, eqPair, false, if◌then◌else◌, none, some, suc, ◌==◌}
-from Prim.Native.Nat use ◌%◌, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌^◌
+from Prim.Native.Nat use ◌%◌, ℕ, ◌+◌, ◌-◌, ◌/◌, ◌^◌, ◌*◌
 from native.Bool use eqb
 use X86.Std.List
 use Dcu.Base.Word.{Word, has, high, low, pair}
@@ -84,15 +84,20 @@ address s a off l = pair (lane s l (suc a)) (lane s l a) + off
 unfoldable pub place : ℕ → Option Nat
 place x = if eqb (x % 4) 0 then some (x / 4) else none
 
--- The wave `w` of the work-group `g` as a launch makes it, with its lanes 0 to `n - 1` at work. `s[0]` holds `w`, `s[1]`
--- holds `g`, and `v[0]` of each lane holds the lane, the work-item's place in the wave. Nothing else was written, every
--- lane is at work, and no wave has come to a barrier. Which registers a launch sets is its contract with the kernel;
--- the code object's ABI names other registers for them, and a compiler that keeps to it is what relates.
+-- The wave `w` of the work-group `g` as a launch makes it, with its lanes 0 to `n - 1` at work. The registers that a
+-- launch sets are those of the code object of gfx928, as LLVM lays them out for a kernel and as the kernels compiled
+-- on the K500SM declare them (`SOURCES.md`): `s[6]` holds the work-group's number (`wg_id_x`), and `v[0]` of each
+-- lane holds the lane's work-item id. The work-groups of the model are one-dimensional with 64 work-items to a wave,
+-- and the HSA manual puts the work-items of a work-group into its wavefronts in order, each on the lane of its number
+-- in the work-group modulo the size of the wavefront; so the lane `l` of the wave `w` holds `64 * w + l`, on the
+-- assumption that the runtime of DTK does so too. Nothing else was written: the model has no kernel arguments, so
+-- `s[4] s[5]`, which hold the place of theirs, hold 0. Every lane is at work, VCC is clear, no compare has run, and no
+-- wave has come to a barrier.
 unfoldable pub entry : (w g n : Nat) → State
 entry w g n = record {
   pc = 0;
-  sgpr = ofFn (λ r. if r == 0 then w else if r == 1 then g else 0);
-  vgpr = ofFn (λ p. if p.1 == 0 then p.0 else 0);
+  sgpr = ofFn (λ r. if r == 6 then g else 0);
+  vgpr = ofFn (λ p. if p.1 == 0 then 64 * w + p.0 else 0);
   exec = 2 ^ n - 1;
   live = active (2 ^ n - 1);
   vcc = 0;

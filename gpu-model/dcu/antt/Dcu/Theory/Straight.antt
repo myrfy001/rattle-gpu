@@ -465,34 +465,38 @@ exec-write S v sp a b rest x hi lo =
   ap (λ q. elim q [ none ↦ stuck | some y ↦ bind (request (store 0 sp y (v b))) (λ _. exec rest S v) ])
     (ap (λ h. place (pair h (v a))) hi ∙ ap (λ l. place (pair 0 l)) lo ∙ place-pair-four x)
 
--- The scalar registers a launch gives the wave `w` of the work-group `g`: `s[0]` holds `w`, `s[1]` holds `g`, and
--- nothing else is written.
+-- The scalar registers a launch gives the wave `w` of the work-group `g`: `s[6]` holds `g`, and nothing else is written.
 unfoldable pub entry-S : (w g : ℕ) → Reg
-entry-S w g n = if n == 0 then w else if n == 1 then g else 0
+entry-S w g n = if n == 6 then g else 0
 
 -- Which the wave as a launch makes it holds.
 pub entry-src : (w g n : Nat) → src (entry w g 1) (sreg n) ≡ entry-S w g n
 unfolding src entry get ofFn entry-S
 entry-src w g n = refl
 
--- A choice between a word and itself is that word.
-pub if-zero : (b : Bool) (x : ℕ) → (if b then x else x) ≡ x
-if-zero true x = refl
-if-zero false x = refl
+-- The vector registers of the lane 0 of the wave `w` as a launch makes it: `v[0]` holds `64 * w`, the lane's
+-- work-item id, and nothing else is written.
+unfoldable pub entry-V : (w : ℕ) → Reg
+entry-V w n = if n == 0 then 64 * w else 0
 
--- The lane 0 of a wave as a launch makes it holds 0 in every register: `v[0]` holds the lane, and it is lane 0.
-pub entry-lane : (w g n : Nat) → lane (entry w g 1) 0 n ≡ 0
-unfolding lane entry get ofFn
-entry-lane w g n = if-zero (n == 0) 0
+-- A zero added adds nothing, in each branch of a choice.
+pub if-add-zero : (b : Bool) (x : ℕ) → (if b then x + 0 else 0) ≡ (if b then x else 0)
+if-add-zero true x = add-zero x
+if-add-zero false x = refl
+
+-- Which the wave as a launch makes it holds.
+pub entry-lane : (w g n : Nat) → lane (entry w g 1) 0 n ≡ entry-V w n
+unfolding lane entry get ofFn entry-V
+entry-lane w g n = if-add-zero (n == 0) (64 * w)
 
 -- The code of `p`, run from the entry of the wave `w` of the work-group `g` with its lane 0 at work, is `p`: one
 -- program, request for request, whatever the words of memory hold. Any fuel past the statements of `p` and `s_endpgm`
 -- is the same.
 pub run-straight : (p : List Stmt) (w g : ℕ) (fuel : Nat) →
-    run (to-code p) (suc (length p) + fuel) (entry w g 1) ≡ exec p (entry-S w g) (λ _. 0)
+    run (to-code p) (suc (length p) + fuel) (entry w g 1) ≡ exec p (entry-S w g) (entry-V w)
 unfolding entry Dcu.State.State.active Dcu.Base.Word.has
 run-straight p w g fuel =
-  straight-from [] p (entry-S w g) (λ _. 0) (entry w g 1) fuel refl refl (entry-src w g) (entry-lane w g)
+  straight-from [] p (entry-S w g) (entry-V w) (entry w g 1) fuel refl refl (entry-src w g) (entry-lane w g)
 
 -- And with no fuel past the statements of `p` it has not ended the kernel, whatever the words of memory hold: the
 -- wave is at `s_endpgm` or before it, with nothing left to run it with.
@@ -500,7 +504,7 @@ pub run-straight-unended : (p : List Stmt) (w g : ℕ) (n : Nat) → n ≤ lengt
     ended (run (to-code p) n (entry w g 1)) ≡ false
 unfolding entry Dcu.State.State.active Dcu.Base.Word.has
 run-straight-unended p w g n hk =
-  straight-unended [] p (entry-S w g) (λ _. 0) (entry w g 1) n refl refl (entry-src w g) (entry-lane w g) hk
+  straight-unended [] p (entry-S w g) (entry-V w) (entry w g 1) n refl refl (entry-src w g) (entry-lane w g) hk
 
 -- Every wave of any launch runs the code of `p` into `p`: the two leave the same words at `cells`, on any memory and
 -- from any memory that holds them. No word needs to lie anywhere: a wave whose program comes to a byte address at
@@ -508,6 +512,6 @@ run-straight-unended p w g n hk =
 mod _ {n : Nat} ⦃eq : DecidableEq (Fin n)⦄ {M : Memory (Fin n)} where
   pub straight-leaves : (p : List Stmt) (fuel : Nat) (cells : List Nat) (L : Launch (Fin n)) (m : Mem) →
       leaves {M = M} fuel cells L (λ w. running 1 (to-code p) (suc (length p) + suc fuel) w.val) m ≡
-      leaves {M = M} fuel cells L (λ w. exec p (entry-S w.val 0) (λ _. 0)) m
+      leaves {M = M} fuel cells L (λ w. exec p (entry-S w.val 0) (entry-V w.val)) m
   unfolding running run
   straight-leaves p fuel cells L m = leaves-alike fuel cells L _ _ m λ w. run-straight p w.val 0 (suc fuel)

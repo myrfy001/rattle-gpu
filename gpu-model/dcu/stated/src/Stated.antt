@@ -25,17 +25,19 @@ use Dcu.State.State.{entry}
 -- place and every fuel past what the run takes. `Examples.Programs` finds it for the waves 0 and 1 and the places of
 -- the examples. `Theory.Vadd` proves it for `vadd` and `Theory.Sb` for `sb`. For the three others it is not proved.
 
--- The sum of the share for the waves 0 and 1, with `src` and `out` below `2 ^ 30`. Thirty-six instructions.
+-- The sum of the share for the waves 0 and 1, with `src` and `out` below `2 ^ 30`. Thirty-four instructions, for the
+-- wave 0; the wave 1 takes fourteen.
 pub run-lds-sum-code : (src out : ℕ) → src < 2 ^ 30 → out < 2 ^ 30 → (w : ℕ) → w ≤ 1 → (fuel : Nat) →
-    run (lds-sum-code src out) (suc 35 + suc fuel) (entry w 0 1) ≡ lds-sum [ 0, 1 ] [ 0 ] src out w
-run-lds-sum-code src out hs ho w hw fuel = ?walk-the-thirty-six
+    run (lds-sum-code src out) (suc 33 + suc fuel) (entry w 0 1) ≡ lds-sum [ 0, 1 ] [ 0 ] src out w
+run-lds-sum-code src out hs ho w hw fuel = ?walk-the-thirty-four
 
--- The atomic count. Sixteen.
+-- The atomic count. Sixteen, for the wave 0.
 pub run-count-code : (out : ℕ) → out < 2 ^ 30 → (w : ℕ) → w ≤ 1 → (fuel : Nat) →
     run (count-code out) (suc 15 + suc fuel) (entry w 0 1) ≡ count out w
 run-count-code out ho w hw fuel = ?walk-the-sixteen
 
--- The same without the barrier: the wave 0 adds and reports at once, the wave 1 adds and ends. Fifteen.
+-- The same without the barrier: the wave 0 adds and reports at once, the wave 1 adds and ends. Fifteen, for the
+-- wave 0.
 pub run-count-racy-code : (out : ℕ) → out < 2 ^ 30 → (w : ℕ) → w ≤ 1 → (fuel : Nat) →
     run (count-racy-code out) (suc 14 + suc fuel) (entry w 0 1) ≡
     bind (request (rmw 0 lds 0 (atom-add 1))) (λ _. if w == 0 then report out else pure tt)

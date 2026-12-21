@@ -1,5 +1,5 @@
 -- Copyright 2026
 -- SPDX-License-Identifier: Apache-2.0
--- An instruction set devised by hand in the style of a DCU's, and what its arithmetic does to words.
+-- The instructions of gfx928, the instruction set of the Hygon DCU K500SM, and what their arithmetic does to words.
 pub mod Arith
 pub mod Insn

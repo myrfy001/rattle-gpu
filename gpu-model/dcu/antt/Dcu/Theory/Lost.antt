@@ -16,7 +16,7 @@ use Dcu.Insn.Insn.{Src.{one}}
 use Dcu.Memory.Running.{ended}
 use Dcu.State.State.{entry}
 use Dcu.Theory.Straight.{
-  Stmt, Stmt.{mov, read}, entry-S, entry-lane, entry-src, insn-of, straight-cut, to-code,
+  Stmt, Stmt.{mov, read}, entry-S, entry-V, entry-lane, entry-src, insn-of, straight-cut, to-code,
 }
 
 -- The program: 1 in `v[1]`, and a load from the byte address `v[2] v[1]`, which is 1. No word lies at the byte 1.
@@ -31,10 +31,10 @@ lost-code-to-code = refl
 -- Its run from the entry of the wave `w` of the work-group `g`: two instructions in, the move done and the load come
 -- to, it is stuck, with any fuel left or none.
 pub run-lost-code : (w g : ℕ) (fuel : Nat) → run lost-code (suc (suc fuel)) (entry w g 1) ≡ stuck
-unfolding entry Dcu.State.State.active Dcu.Base.Word.has Dcu.Theory.Straight.exec-cut lost-p Dcu.Theory.Straight.step Dcu.State.State.place Dcu.Base.Word.pair Dcu.Theory.Straight.reg-put Dcu.Theory.Straight.scalar
+unfolding entry Dcu.State.State.active Dcu.Base.Word.has Dcu.Theory.Straight.exec-cut lost-p Dcu.Theory.Straight.step Dcu.State.State.place Dcu.Base.Word.pair Dcu.Theory.Straight.reg-put Dcu.Theory.Straight.scalar entry-V
 run-lost-code w g fuel =
   ap (λ c. run c (suc (suc fuel)) (entry w g 1)) lost-code-to-code ∙
-  straight-cut [] lost-p (entry-S w g) (λ _. 0) (entry w g 1) (suc (suc fuel)) refl refl (entry-src w g) (entry-lane w g)
+  straight-cut [] lost-p (entry-S w g) (entry-V w) (entry w g 1) (suc (suc fuel)) refl refl (entry-src w g) (entry-lane w g)
 
 -- So the wave has not ended its kernel, however much fuel it has left.
 pub ended-lost-code : (w g : ℕ) (fuel : Nat) → ended (run lost-code (suc (suc fuel)) (entry w g 1)) ≡ false

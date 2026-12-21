@@ -1,19 +1,19 @@
-# Dcu: a model of a GPU compute device in AnTT, with a Hygon DCU in mind
+# Dcu: a model of the Hygon DCU K500SM's compute device in AnTT
 
-`Dcu` is an AnTT library. It models what a compute device promises a kernel, with a Hygon DCU in mind: the
+`Dcu` is an AnTT library. It models what a compute device promises a kernel, for the Hygon DCU K500SM: the
 instructions a wave runs, what each makes the wave ask of the memory, two memories that answer, and how the waves of
-a launch interleave. The instruction set was devised by hand, in the style of the GCN instruction set as public
-descriptions give it; nothing in `Dcu` was taken from a Hygon document, and nothing in it has been compared with a
-Hygon document or with a device. On top of the model are kernels, the code of them, what the checker finds that the
+a launch interleave. Its instruction set is the integer part of gfx928: the names and the operands are what the tools
+of DTK print, and what each does was read from AMD's ISA manual for CDNA2, as Hygon publishes none. Nothing in `Dcu`
+was compared with a device. On top of the model are kernels, the code of them, what the checker finds that the
 code does, and theorems about code in general. This page says what is here and what each file claims.
-[`../CLAIM.md`](../CLAIM.md) says what is checked and what is not, and where the model is a proposal rather than a
-description of a device.
+[`../CLAIM.md`](../CLAIM.md) says what is checked and what is not; [`../SOURCES.md`](../SOURCES.md) says what is taken
+from where, and what is an assumption.
 
 ```sh
 cd gpu-model/dcu/antt && antt check --no-cache Dcu
 ```
 
-The last line should read: 37 modules, 554 declarations admitted, none rejected. The one note the checker prints, of
+The last line should read: 37 modules, 565 declarations admitted, none rejected. The one note the checker prints, of
 `hlevel` in `Base.Event`, is of the way the `X86` library writes its `DecidableEq` instances too
 (`eqSpace = ofDiscrete hlevel`). It is not a warning.
 
@@ -27,12 +27,13 @@ Every declaration in `Dcu` is of one of three kinds.
   The checker evaluates both sides and finds them equal. For a launch, it runs every order of the waves, and every
   way the memory answers, up to the fuel in the claim, and compares the words left in memory with the words written
   in the claim. This is an exhaustive test of one kernel from one memory, not a proof about every kernel. `Examples`
-  holds 201; ten in `Base.Word` are examples of the arithmetic; and two in `Theory` say that a code is the code of a
-  program. A claim about a launch speaks of the runs that ended within the fuel, so beside each is a claim `-ends`
-  saying that every run ended.
+  holds 201; ten in `Base.Word` are examples of the arithmetic; and four in `Theory` say what `nonzero` answers on 0
+  and on 1, and that a code is the code of a program. A claim about a launch speaks of the runs that ended within the
+  fuel, so beside each is a claim `-ends` saying that every run ended.
 - **A proof.** Its body is a term that the checker checks against its type. It holds for everything its type
-  quantifies over. `Theory` holds them. 41 have `refl` for a body, as computed claims do, and are proofs by what they
-  say: `vadd-code-to-code`, of every three places; four lemmas of `Straight`; 27 of `Interp`; and nine of `Entry`.
+  quantifies over. `Theory` holds 113, and `Base.Word` four. 44 have `refl` for a body, as computed claims do, and
+  are proofs by what they say: `vadd-code-to-code`, of every three places; three lemmas of `Straight`; 31 of
+  `Interp`; and nine of `Entry`.
 
 A claim or a proof about code carries a line `unfolding …` under its signature: the definitions its check may
 unfold. They are long, and are best taken from the checker: with the line missing, it refuses the declaration and
@@ -45,9 +46,9 @@ prints the line a trial run succeeded with.
 | `Base/Word` | 38 | A 32-bit word as a number below `2 ^ 32` (`Word`), and its arithmetic, shifts, compares and masks, wrapping as the device's do. Four lemmas: `wrap` keeps a number below `2 ^ 32`, and is the identity below it |
 | `Base/Event` | 7 | The two spaces a lane addresses (`vm`, device memory, and `lds`, the share); the scopes of a fence (`workgroup`, `system`); an atomic as a change of one word (`Atom`); and the requests of a wave (`Event`: `load`, `store`, `rmw`, `fence`, `arrive`, `leave`) with the type each answers (`Answer`) |
 | `Base/Prog` | 9 | A wave's work as a program: `ret`, `stuck` (the model makes no claim what the wave does next), and `ask`. `Work` is work that ends in nothing: a kernel |
-| `Insn/Insn` | 9 | The instruction set: 25 forms, 15 scalar and 10 vector, and their operands. Devised by hand in the style of GCN's |
-| `Insn/Arith` | 3 | What `v_alu`, a compare and a carry-out do to words |
-| `State/State` | 14 | A wave: `pc`, `sgpr`, `vgpr`, `exec`, the lanes at work, `vcc`, `scc` and the phase of its barrier; and `entry`, the wave as a launch makes it |
+| `Insn/Insn` | 11 | The instruction set: 26 forms, 16 scalar and 10 vector, and their operands. The integer instructions of gfx928 as far as words go, each standing for one instruction or for a family that mean the same; the syntax is the tools of DTK's ([`../SOURCES.md`](../SOURCES.md#3-the-instructions-one-by-one)) |
+| `Insn/Arith` | 5 | What `s_alu`, `s_mul_i32`, a compare and a carry-out do to words, and whether a word is 0 (`nonzero`: what the instructions on bits say in `scc`) |
+| `State/State` | 14 | A wave: `pc`, `sgpr`, `vgpr`, `exec`, the lanes at work, `vcc`, `scc` and the phase of its barrier; and `entry`, the wave as a launch makes it, with the registers as the code object of gfx928 has them |
 | `Exec/Interp` | 13 | `meaning`: what each instruction makes the wave ask, and the wave as it is then; and `run`: a wave running a code for at most `fuel` instructions, until `s_endpgm` |
 | `Memory/Mem` | 7 | The words of the two spaces (`Mem`): device memory, and a share for each work-group. A write on its way (`Write`); `put`, `first`, `words` |
 | `Memory/Waves` | 7 | A launch (`Launch`), and the barrier of a work-group: which wave waits where, and when the barrier opens |
@@ -59,8 +60,11 @@ prints the line a trial run succeeded with.
 ## The kernels
 
 `Examples/Kernels` writes each kernel as what a wave asks of the memory, in order; the wave is the last argument.
-`Examples/Code` writes the same kernel as code, by hand. Every wave runs the same code; `s[0]` holds the wave, `s[1]`
-its work-group and `v[0]` of a lane the lane, as `State.entry` makes them. A place is a word in `Kernels` and a byte
+`Examples/Code` writes the same kernel as code: each is what [`../tests/gfx928.py`](../tests/gfx928.py) makes of a
+listing in [`../asm/`](../asm/), and [`../tests/asmcheck.py`](../tests/asmcheck.py) finds the two the same. Every wave
+runs the same code. `s[6]` holds the number of its work-group and `v[0]` of each lane its work-item id, `64 * w + l`,
+as `State.entry` makes them; a wave has no register with its own number, so the listings that branch on it bring the
+work-item id of the first lane into a scalar register and compare it. A place is a word in `Kernels` and a byte
 address in `Code`: four bytes to a word, the address in `v[a] v[a + 1]`.
 
 | Kernel | What it does | What it is there for |
@@ -93,7 +97,7 @@ address in `Code`: four bytes to a word, the address in `v[a] v[a + 1]`.
 | File | Declarations | What it holds |
 |---|---|---|
 | `Examples/Kernels` | 33 | The kernels, and the pieces they are made of |
-| `Examples/Code` | 13 | The code of twelve of them, by hand, and `running`, which makes a code a wave's work |
+| `Examples/Code` | 13 | The code of twelve of them, read from the listings in [`../asm/`](../asm/), and `running`, which makes a code a wave's work |
 | `Examples/Checked` | 111 | The measures (`within`, `alike`, `snap`), the launches, and 97 claims about the kernels |
 | `Examples/Compiled` | 48 | Claims about the code of twelve kernels |
 | `Examples/Programs` | 19 | Claims that the code of one wave is the kernel |
@@ -141,9 +145,9 @@ kernel leaves, on each memory (`vadd-code-scoped : alike (leaves … of the code
 and that every run of the code ends. `lost-code`, which has no kernel, is claimed only here: its launch does not end
 and shows nothing.
 
-`Examples.Programs` runs the code of one wave, from the entry state, with the fuel that just suffices, and finds the
-kernel: `run (count-code 600) 16 (entry 1 0 1) ≡ count 600 1`. It is for the waves 0 and 1, one lane at work, and the
-places of the examples; `vadd` also for two lanes and for 64.
+`Examples.Programs` runs the code of one wave, from the entry state, with the fuel that the wave 0 just needs, and
+finds the kernel: `run (count-code 600) 16 (entry 1 0 1) ≡ count 600 1`. It is for the waves 0 and 1, one lane at
+work, and the places of the examples; `vadd` also for two lanes and for 64.
 
 `Examples.Asks` does not run a kernel. It asks the memory with scopes for one request from a state made by hand, where
 no kernel asks it: that a fence of work-group scope shows the wave's writes to its work-group (`wg-fence-shows`), that
@@ -165,22 +169,22 @@ as every wave has it and where it finds the write of another wave on its way (`a
 | File | Declarations | What it holds |
 |---|---|---|
 | `Theory/Words` | 2 | Every operation of `Arith.alu` gives a word from two words |
-| `Theory/Entry` | 9 | What `State.entry` holds, for every wave, work-group and width: SCC clear, EXEC marking the lanes 0 to `n - 1`, VCC clear, at the first instruction, past no barrier, `s[0]` the wave, `s[1]` the work-group, and no other register a word |
-| `Theory/Interp` | 43 | The interpreter, one instruction at a time |
+| `Theory/Entry` | 9 | What `State.entry` holds, for every wave, work-group and width: SCC clear, EXEC marking the lanes 0 to `n - 1`, VCC clear, at the first instruction, past no barrier, `s[6]` the work-group, `v[0]` of each lane its work-item id, and no other register a word |
+| `Theory/Interp` | 49 | The interpreter, one instruction at a time |
 | `Theory/Launch` | 2 | A kernel that is another kernel, wave by wave, begins alike and leaves alike, on any memory of the model |
-| `Theory/Straight` | 50 | A straight-line program for one lane, run by the instruction set |
+| `Theory/Straight` | 51 | A straight-line program for one lane, run by the instruction set |
 | `Theory/Lost` | 4 | The code of `lost-code`, stuck from its second instruction |
 | `Theory/Vadd` | 12 | The code of `vadd` is the kernel `vadd` |
 | `Theory/Sb` | 12 | The code of `sb` is the kernel `sb` |
 
-- **`Interp`.** What each instruction form makes the wave ask, restated in 23 lemmas (`alu-show`, `cmp-show`,
-  `saveexec-show`, `barrier-show`, `v-alu-show`, …), and when a condition holds, in four. Then how a wave runs: an
-  instruction that asks nothing moves the wave to the state it gives (`run-pure`); one that asks shows its request,
-  and the run goes on from where the instruction leaves the wave, not from where it found it (`run-ask`,
-  `run-meaning`); `s_endpgm` ends the kernel (`run-end`); a load, a store or an atomic of a wave with the one lane 0
-  at work is one request (`load-one`, `store-one`), and of each lane at work one request a lane (`load-lanes-at`,
-  `store-lanes-at`, `atomic-lanes-at`); a byte address that is four times a number names that word (`place-four`,
-  `place-pair-four`).
+- **`Interp`.** What each instruction form makes the wave ask, restated in 24 lemmas (`alu-show`, `mul-show`,
+  `add-show`, `cmp-show`, `saveexec-show`, `barrier-show`, `v-alu-show`, …), what `s_mov_b64` reads from a pair of
+  SGPRs in one, and when a condition holds, in six. Then how a wave runs: an instruction that asks nothing moves the
+  wave to the state it gives (`run-pure`); one that asks shows its request, and the run goes on from where the
+  instruction leaves the wave, not from where it found it (`run-ask`, `run-meaning`); `s_endpgm` ends the kernel
+  (`run-end`); a load, a store or an atomic of a wave with the one lane 0 at work is one request (`load-one`,
+  `store-one`), and of each lane at work one request a lane (`load-lanes-at`, `store-lanes-at`, `atomic-lanes-at`);
+  a byte address that is four times a number names that word (`place-four`, `place-pair-four`).
 - **`Entry`.** Nine lemmas, each `refl`: what a launch makes of a wave.
 - **`Launch`.** A kernel that is another kernel, wave by wave, begins alike and leaves alike, on any memory of the
   model. This carries a theorem about one wave's code to a whole launch.
@@ -206,8 +210,12 @@ that the code of `Examples.Code` is the code of it (which is `refl`), and is lef
 ## Adding a kernel
 
 1. Write the kernel in `Examples/Kernels`: what a wave asks, in order, with the wave for last argument.
-2. Write its code in `Examples/Code`, in bytes. `Examples.Programs` will tell whether you have: a claim
-   `run code fuel (entry w 0 1) ≡ kernel … w` is `refl` only if the code is the kernel.
+2. Write its code as a listing in [`../asm/`](../asm/), in the syntax the tools of DTK print, with the instructions
+   the model has. `python -I -B ../tests/gfx928.py ../asm/name.s` prints the list of instructions to paste into
+   `Examples/Code`; it refuses a line that the model does not have, and says why.
+   `python -I -B ../tests/asmcheck.py` finds whether the module and the listings say the same. `Examples.Programs`
+   will tell whether the code is the kernel: a claim `run code fuel (entry w 0 1) ≡ kernel … w` is `refl` only if
+   the code is the kernel.
 3. Claim what a launch leaves in `Examples.Checked`, with `refl` for the body, and beside the claim that every run
    ends (`-ends`). Start from a neighbouring claim: its `unfolding` line, with the kernel's name at the end. Run the
    checker; if it refuses, it prints what is missing.
@@ -224,5 +232,6 @@ has not ended leaves nothing for the claim beside it to see.
 ## What this page does not say
 
 What the model assumes of a device, which instruction forms nothing exercises, what the fuel bounds, what the
-negative tests found and what they do not guard: [`../CLAIM.md`](../CLAIM.md). What is stated against the model and
-not proved: [`../stated/README.md`](../stated/README.md).
+negative tests found and what they do not guard: [`../CLAIM.md`](../CLAIM.md). Where each instruction is taken from,
+and what of the gfx928 code there is the model reads: [`../SOURCES.md`](../SOURCES.md). What is stated against the
+model and not proved: [`../stated/README.md`](../stated/README.md).

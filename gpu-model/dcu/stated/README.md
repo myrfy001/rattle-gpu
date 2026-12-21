@@ -22,24 +22,27 @@ The code of a kernel, run by a wave, is the kernel as `Examples.Kernels` writes 
 
 ```antt
 pub run-lds-sum-code : (src out : ℕ) → src < 2 ^ 30 → out < 2 ^ 30 → (w : ℕ) → w ≤ 1 → (fuel : Nat) →
-    run (lds-sum-code src out) (suc 35 + suc fuel) (entry w 0 1) ≡ lds-sum [ 0, 1 ] [ 0 ] src out w
+    run (lds-sum-code src out) (suc 33 + suc fuel) (entry w 0 1) ≡ lds-sum [ 0, 1 ] [ 0 ] src out w
 ```
 
 ### `run-lds-sum-code`, `run-count-code`, `run-count-racy-code`
 
-**Says.** For every `src` and `out` below `2 ^ 30`, for the waves 0 and 1, with the fuel past the length of the code,
-the run of the code is the kernel: the sum of the share, the atomic count, and the count without the barrier.
+**Says.** For every `src` and `out` below `2 ^ 30`, for the waves 0 and 1, with the fuel past what the run takes (34
+instructions for the wave 0 of `lds-sum`, 16 for `count` and 15 for `count-racy`), the run of the code is the kernel:
+the sum of the share, the atomic count, and the count without the barrier.
 
 **Why believed.** The checker finds it so at `src = 300`, `out = 500` and `out = 600`, for the waves 0 and 1, with the
-fuel that just suffices (`Examples.Programs`); and finds that a launch of the code leaves what a launch of the kernel
-leaves, on both memories (`Examples.Compiled`). The three codes are like `vadd-code` and `sb-code`, whose theorems
-hold (`Theory.Vadd`, `Theory.Sb`), except for what is below.
+fuel that the wave 0 just needs (`Examples.Programs`); and finds that a launch of the code leaves what a launch of the
+kernel leaves, on both memories (`Examples.Compiled`). The three codes are like `vadd-code` and `sb-code`, whose
+theorems hold (`Theory.Vadd`, `Theory.Sb`), except for what is below.
 
 **What a proof takes.** Three things that `Theory.Straight` does not cover:
 
-- a conditional branch on `s[0]` (`s-cmp`, `s-cbranch`, `s-branch`): the proof would split the code where the waves
-  part, and apply `straight-cut` to each straight piece from the state the branch leaves;
-- a cut of EXEC (`s-and-saveexec`), after which the one lane 0 is at work, which is what `Straight` is for;
+- a conditional branch on a scalar register that stands for the wave's number, which no register holds at the entry:
+  `s[2]` in `lds-sum`, the work-item id of the first lane shifted right by 6, and `s[7]` in `count`, that work-item id
+  itself (`v-readfirstlane-b32`, `s-alu`, `s-cmp`, `s-cbranch`, `s-branch`): the proof would split the code where the
+  waves part, and apply `straight-cut` to each straight piece from the state the branch leaves;
+- a cut of EXEC (`s-and-saveexec-b64`), after which the one lane 0 is at work, which is what `Straight` is for;
 - a barrier (`s-barrier`), which is one `arrive` and one `leave`, and an atomic, which is one request whose answer is
   a word: both are requests like a load, and `through-read` in `Straight` shows the way.
 

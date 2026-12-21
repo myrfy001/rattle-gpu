@@ -4,7 +4,7 @@
 Rattle compiler was not built on the machine where the model was written (it takes hours to build from source). This
 note is written from the repository's README, its [threat model](../rattle/docs/THREAT_MODEL.md) and the layout of
 `compiler/backend` and `logic/`, and from what [`dcu/`](dcu/CLAIM.md) has. It says how a kernel written in Rattle
-could be run on a Hygon DCU with a proof, and what is missing on the way. Nobody has reviewed the design.
+could be run on the Hygon DCU K500SM with a proof, and what is missing on the way. Nobody has reviewed the design.
 
 ## What exists, and what is missing
 
@@ -14,16 +14,17 @@ executable for a program without foreign code. The proofs end at [a model of x86
 
 The GPU model under [`dcu/`](dcu/CLAIM.md) is the counterpart of that processor model for one compute device: an
 AnTT model of the instructions a wave runs, of two memories, and of how the waves of a launch interleave, with
-theorems that relate a code to a kernel written as an AnTT function. It is written with a Hygon DCU in mind, with an
-instruction set devised by hand in the style of GCN's; it has not been compared with a Hygon document or with a
-device. Between it and Rattle there is nothing:
+theorems that relate a code to a kernel written as an AnTT function. It is aimed at the K500SM and its instruction set,
+gfx928: the names and the operands of the instructions are what the tools of DTK print, what each does was read from
+AMD's ISA manual for CDNA2, and the registers a wave enters with are as the code object of gfx928 has them
+([`SOURCES.md`](dcu/SOURCES.md)). It has not been compared with a device. Between it and Rattle there is nothing:
 
 - no way to write a kernel in Rattle;
 - no compiler, verified or not, from Rattle to DCU code that anything here has looked at;
 - no statement in Rattle's program logic of what a launch of many waves does;
 - nothing on the host side: no model of launching a kernel, of waiting for it, or of how the device's memory meets
   the host's;
-- no floating point in the model, and no validation of the model against Hygon's documents or a device.
+- no floating point in the model, no kernel arguments in it, and nothing of it compiled with DTK or run on a device.
 
 ## Three routes
 
@@ -34,12 +35,14 @@ They are in order of what they cost. Each can stop where it is and still be wort
 A Rattle program on the host calls the launch of a kernel as it calls C today: as a foreign function, whose declared
 contract is an axiom. The change is that the axiom would be discharged by a theorem in AnTT.
 
-- **The kernel** is written by hand, as code in the instructions of `Dcu.Insn` ([`dcu/antt/Dcu/Examples/Code`](dcu/antt/Dcu/Examples/Code.antt)), and
-  as an AnTT function: what a wave asks of the memory ([`Examples/Kernels`](dcu/antt/Dcu/Examples/Kernels.antt)). That function is the
-  specification.
-- **The theorem** says the code is the specification ([`Theory.Vadd`](dcu/antt/Dcu/Theory/Vadd.antt) does, for the lane 0 of any wave at any place
-  below `2 ^ 30`). A theorem that a launch of the code leaves what a launch of the specification leaves, on any memory
-  of the model, carries it to the whole launch ([`vadd-code-leaves`](dcu/antt/Dcu/Theory/Vadd.antt)).
+- **The kernel** is written by hand, as a listing in gfx928 assembly ([`dcu/asm/`](dcu/asm/)), which
+  [`dcu/tests/gfx928.py`](dcu/tests/gfx928.py) reads into the instructions of `Dcu.Insn`
+  ([`dcu/antt/Dcu/Examples/Code`](dcu/antt/Dcu/Examples/Code.antt)), and as an AnTT function: what a wave asks of the
+  memory ([`Examples/Kernels`](dcu/antt/Dcu/Examples/Kernels.antt)). That function is the specification.
+- **The theorem** says the code is the specification ([`Theory.Vadd`](dcu/antt/Dcu/Theory/Vadd.antt) does, for the
+  lane 0 of any wave at any place below `2 ^ 30`). A theorem that a launch of the code leaves what a launch of the
+  specification leaves, on any memory of the model, carries it to the whole launch
+  ([`vadd-code-leaves`](dcu/antt/Dcu/Theory/Vadd.antt)).
 - **The contract** that Rattle assumes of the foreign call is then: once the launch and the call that waits for it
   have returned, the device holds what the AnTT kernel says, and the host sees those words in the buffer it passed.
 - **The status of the result** is the same as that of Rattle's own theorems: true of a model, and of the device only
@@ -49,13 +52,14 @@ What it needs beyond `Dcu`:
 
 1. A way for Rattle to take an AnTT theorem as the contract of a foreign function. `logic/foreign` treats the
    declared contract as an axiom; whether an AnTT proof can stand in for the axiom is the first thing to find out.
-2. A statement of the launch for every kernel, place and fuel: the holes [`run-*-code`](dcu/stated/README.md#1-the-code-of-each-kernel-is-its-kernel)
-   and a proof that every run of the launch ends. For a straight-line kernel like `vadd` this is within reach; for
-   one with a branch it is not done.
+2. A statement of the launch for every kernel, place and fuel: the holes
+   [`run-*-code`](dcu/stated/README.md#1-the-code-of-each-kernel-is-its-kernel) and a proof that every run of the
+   launch ends. For a straight-line kernel like `vadd` this is within reach; for one with a branch it is not done.
 3. A relation between Rattle's heap and the model's memory: a slice of words in a Rattle proof, and the same words
    at places in `Dcu.Memory.Mem`, under a fence of system scope.
-4. On the device side, that the code put into the code object is the code in `Examples/Code`: an assembler from
-   `Insn` to what DTK loads, trusted.
+4. On the device side, that the code put into the code object is the code in `Examples/Code`: the listing assembled
+   by the tools of DTK, and the code object read back beside it. Trusted. Nothing here was assembled: the listings
+   were written by hand in the syntax the tools print.
 
 This route verifies nothing about how the kernel was written. It verifies that one kernel, at one place in one code
 object, is what its AnTT specification says, for every launch.
@@ -68,9 +72,11 @@ after the fact, for the code object that came out: **translation validation**.
 
 - **The specification** is the kernel function's MIR semantics, read as an AnTT function of one work-item: what the
   `i`-th lane reads, computes and writes.
-- **The code** is the code object's, read back into the instructions of `Dcu.Insn`. The instruction set was devised
-  by hand in the style of GCN's, and is not known to be what a compiler for DTK makes of an integer kernel: reading
-  a code object back would show what it lacks ([`CLAIM.md`, section 3](dcu/CLAIM.md#3-what-the-model-takes-for-granted-of-a-device)).
+- **The code** is the code object's, read back into the instructions of `Dcu.Insn`. The instruction set is the
+  integer instructions of gfx928 as far as the model goes. Of the 30,981 instruction lines of the gfx928
+  disassembly there was at hand, the model reads 64.9 % and refuses the rest by name
+  ([`SOURCES.md`, section 6](dcu/SOURCES.md#6-the-census)): operands of 64 bits, loads and stores of more than one
+  word, and floating point are most of what it lacks, and what a compiler for DTK makes of a kernel has most of it.
 - **The check** is that the code is the specification: by computation where the kernel is small enough, and by a
   theorem at every place and every fuel where it can be had. For a straight-line kernel that is `Theory.Straight`.
   For a kernel with a loop it needs a rule that is not written: find an invariant, show that the code keeps it, and
@@ -80,9 +86,11 @@ What it needs beyond `Dcu`:
 
 1. A reading of the kernel subset of MIR as an AnTT function. The subset is small: words and slices, no allocation,
    no call, no panic.
-2. A disassembler from DTK's code object to `Insn`. Trusted, unless it is verified; small enough to consider.
-3. The entry state as the code object's ABI makes it, not as `State.entry` assumes. This replaces the one convention
-   in `Dcu` that is known not to be the device's.
+2. A disassembler from DTK's code object to `Insn`. Trusted, unless it is verified; small enough to consider. What
+   there is reads what the disassembler of DTK prints ([`gfx928.py`](dcu/tests/gfx928.py)); nothing reads the code
+   object itself.
+3. Kernel arguments. `State.entry` has the registers as the code object of gfx928 has them, but no kernarg segment:
+   `s[4:5]`, where its pointer would be, hold 0, and a kernel of the model takes its places as constants of its code.
 4. Theorems for a branch, for a cut of EXEC and for a loop. These are the proofs the [`stated`](dcu/stated/README.md)
    folder names as missing.
 5. The same relation to Rattle's heap as in A.
@@ -105,20 +113,22 @@ device.
 
 | | A | B | C |
 |---|---|---|---|
-| A model of the instructions a kernel runs | yes, 25 forms | yes | too small |
+| A model of the instructions a kernel runs | yes, 26 forms of gfx928 | yes, too few for a compiler's output | too small |
 | Two memories, and the running of a launch | yes | yes | yes |
 | A theorem from code to an AnTT kernel | straight-line, one lane | the same, and loops are missing | the same |
 | A theorem from a kernel to a launch, on any memory | yes (`Theory.Launch`) | yes | yes |
-| The entry state as the ABI makes it | assumed | **missing** | **missing** |
+| The entry state as the ABI makes it | as the ABI has it, but no kernel arguments | **kernel arguments missing** | **missing** |
 | The relation to Rattle's heap | missing | missing | missing |
 | A concurrent program logic | not needed | not needed | **missing** |
-| Validation against Hygon's documents | **missing** | **missing** | **missing** |
+| The meanings of the instructions | AMD's manual for CDNA2; Hygon publishes none | the same | the same |
+| Compared with a device | **missing** | **missing** | **missing** |
 
 ## An order to go in
 
-1. **Compare the model with Hygon's ISA and DTK documentation.** Instruction meanings first, for the forms the kernels
-   use; then the kernel descriptor's ABI; then what the memory model promises. Until then every theorem here is about
-   a proposal. This needs the documents, which this work did not have.
+1. **Compare the model with the card.** The instructions are read from AMD's manual for CDNA2
+   ([`SOURCES.md`](dcu/SOURCES.md)), the target being the K500SM. What is not done is to see that the card does the
+   same: the kernels compiled with DTK, run on it, beside the model; and what its memory promises, which no document
+   at hand says. Until then every theorem here is about a model of another chip's instructions.
 2. **Prove what A needs**: `run-*-code` at every place for a straight-line kernel, and that every run of its launch
    ends. [`stated`](dcu/stated/README.md) says what each takes.
 3. **A in Rattle**, for `vadd`: a foreign call whose contract is an AnTT theorem. One kernel, one slice, one proof

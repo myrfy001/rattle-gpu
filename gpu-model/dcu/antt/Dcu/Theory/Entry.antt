@@ -3,7 +3,7 @@
 -- What a launch makes of a wave (`State.entry`), for every wave, work-group and width. Said in lemmas, so that a change
 -- in what a wave enters with is refused here, and not only where a kernel happens to read it. Each is `refl`.
 use X86.Base.Table.{get}
-from Prim.Native.Nat use ◌-◌, ◌^◌
+from Prim.Native.Nat use ◌+◌, ◌-◌, ◌^◌, ◌*◌
 use X86.Init.{Nat, eqNat, false, if◌then◌else◌, refl, ◌==◌, ◌≡◌}
 use Dcu.Insn.Insn.{Src.{sreg}}
 use Dcu.State.State.{active, entry, lane, src}
@@ -40,12 +40,12 @@ pub entry-bar : (w g n : Nat) → (entry w g n).bar ≡ 0
 unfolding entry
 entry-bar w g n = refl
 
--- `s[0]` holds the wave, `s[1]` the work-group, and no other scalar register a word.
-pub entry-word : (w g n r : Nat) → src (entry w g n) (sreg r) ≡ (if r == 0 then w else if r == 1 then g else 0)
+-- `s[6]` holds the work-group, and no other scalar register a word.
+pub entry-word : (w g n r : Nat) → src (entry w g n) (sreg r) ≡ (if r == 6 then g else 0)
 unfolding entry src get X86.Base.Table.ofFn
 entry-word w g n r = refl
 
--- `v[0]` of each lane holds the lane, and no other vector register a word.
-pub entry-lane : (w g n l r : Nat) → lane (entry w g n) l r ≡ (if r == 0 then l else 0)
+-- `v[0]` of each lane holds the lane's work-item id, `64 * w + l`, and no other vector register a word.
+pub entry-lane : (w g n l r : Nat) → lane (entry w g n) l r ≡ (if r == 0 then 64 * w + l else 0)
 unfolding entry lane get X86.Base.Table.ofFn
 entry-lane w g n l r = refl
