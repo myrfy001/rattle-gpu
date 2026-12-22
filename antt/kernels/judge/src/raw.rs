@@ -260,14 +260,20 @@ mod libc {
         /// Takes `[from, end)` out of what is noted, as `munmap` gives it back: a reservation that lies in it is forgotten,
         /// and one that it cuts is cut to what stays. A reservation cut in the middle leaves its upper part, which is put
         /// in a place of its own; where there is none, that part `[low, high)` is given back, to be committed at once.
-        pub fn gone(from: usize, end: usize) -> (usize, usize) {
+        ///
+        /// `free` gives the range back to the system, and runs with the lock held, once all of it is taken out of what is
+        /// noted: so no thread maps a reservation where the range lies, and notes it, between the two, to have that note
+        /// taken out by this one late. What it gives: the upper part, and whether `free` did its work.
+        pub fn gone(from: usize, end: usize, free: impl FnOnce() -> bool) -> ((usize, usize), bool) {
             /// Puts a reservation in the free place `k`.
             fn put(k: usize, base: usize, till: usize) {
                 SPANS[2 * k].store(base, Ordering::Relaxed);
                 SPANS[2 * k + 1].store(till, Ordering::Release);
             }
-            let Ok(held) = PLACES.lock() else {
-                return (0, 0);
+            let Ok(_held) = PLACES.lock() else {
+                // (nothing waits for the lock then, or a panic left it; what is noted stays, and only matters where a
+                // reservation of this file's own comes to lie again)
+                return ((0, 0), free());
             };
             let mut upper = (0, 0);
             for k in 0..MOST {
@@ -292,8 +298,8 @@ mod libc {
                     SPANS[2 * k + 1].store(0, Ordering::Release);
                 }
             }
-            drop(held);
-            upper
+            let freed = free();
+            (upper, freed)
         }
     }
 
@@ -397,18 +403,23 @@ mod libc {
         let till = unsafe { end_of(first, pages.base as usize + pages.len) };
         let asked = lazy::till_of(from);
         let whole = first == from && (if asked == 0 { end + LEAST > till } else { asked <= end });
-        // SAFETY: the pages lie in a mapping that `mmap` made, which is let go here as far as the caller names.
-        let done = unsafe {
-            if whole {
-                VirtualFree(at, 0, RELEASE)
-            } else {
-                VirtualFree(at, len.min(till - from), DECOMMIT)
-            }
-        } != 0;
+        // SAFETY: the pages lie in a mapping that `mmap` made, which is let go here as far as the caller names. It is let
+        // go once what is noted of it is taken out, and before any other thread may map where it lay: `gone` holds its
+        // lock over both.
+        let ((low, high), done) = lazy::gone(from, if whole { till } else { end }, || {
+            // SAFETY: the pages lie in a mapping that `mmap` made, which is let go here as far as the caller names.
+            let done = unsafe {
+                if whole {
+                    VirtualFree(at, 0, RELEASE)
+                } else {
+                    VirtualFree(at, len.min(till - from), DECOMMIT)
+                }
+            };
+            done != 0
+        });
         if !done {
             return -1;
         }
-        let (low, high) = lazy::gone(from, if whole { till } else { end });
         if low < high {
             // SAFETY: the pages lie in the reservation that stays, and committing them changes no other memory.
             unsafe { commit(low, high) };
