@@ -3,8 +3,11 @@
 `Dcu` is an AnTT library. It models what a compute device promises a kernel, for the Hygon DCU K500SM: the
 instructions a wave runs, what each makes the wave ask of the memory, two memories that answer, and how the waves of
 a launch interleave. Its instruction set is the integer part of gfx928: the names and the operands are what the tools
-of DTK print, and what each does was read from AMD's ISA manual for CDNA2, as Hygon publishes none. Nothing in `Dcu`
-was compared with a device. On top of the model are kernels, the code of them, what the checker finds that the
+of DTK print, and what each does was read from AMD's ISA manual for CDNA2, as Hygon publishes none. What a K500SM
+did with eleven of the kernels, with the compiler's code for them and with fifteen listings of one instruction each is
+in [`../DEVICE.md`](../DEVICE.md): every line the card left, where the count is made, is one the model allows, in the
+launches of the claims, and [`../tests/device/`](../tests/device/README.md)
+is what runs there. On top of the model are kernels, the code of them, what the checker finds that the
 code does, and theorems about code in general. This page says what is here and what each file claims.
 [`../CLAIM.md`](../CLAIM.md) says what is checked and what is not; [`../SOURCES.md`](../SOURCES.md) says what is taken
 from where, and what is an assumption.
@@ -13,7 +16,7 @@ from where, and what is an assumption.
 cd gpu-model/dcu/antt && antt check --no-cache Dcu
 ```
 
-The last line should read: 37 modules, 565 declarations admitted, none rejected. The one note the checker prints, of
+The last line should read: 38 modules, 615 declarations admitted, none rejected. The one note the checker prints, of
 `hlevel` in `Base.Event`, is of the way the `X86` library writes its `DecidableEq` instances too
 (`eqSpace = ofDiscrete hlevel`). It is not a warning.
 
@@ -27,7 +30,7 @@ Every declaration in `Dcu` is of one of three kinds.
   The checker evaluates both sides and finds them equal. For a launch, it runs every order of the waves, and every
   way the memory answers, up to the fuel in the claim, and compares the words left in memory with the words written
   in the claim. This is an exhaustive test of one kernel from one memory, not a proof about every kernel. `Examples`
-  holds 201; ten in `Base.Word` are examples of the arithmetic; and four in `Theory` say what `nonzero` answers on 0
+  holds 233; ten in `Base.Word` are examples of the arithmetic; and four in `Theory` say what `nonzero` answers on 0
   and on 1, and that a code is the code of a program. A claim about a launch speaks of the runs that ended within the
   fuel, so beside each is a claim `-ends` saying that every run ended.
 - **A proof.** Its body is a term that the checker checks against its type. It holds for everything its type
@@ -61,9 +64,10 @@ prints the line a trial run succeeded with.
 
 `Examples/Kernels` writes each kernel as what a wave asks of the memory, in order; the wave is the last argument.
 `Examples/Code` writes the same kernel as code: each is what [`../tests/gfx928.py`](../tests/gfx928.py) makes of a
-listing in [`../asm/`](../asm/), and [`../tests/asmcheck.py`](../tests/asmcheck.py) finds the two the same. Every wave
-runs the same code. `s[6]` holds the number of its work-group and `v[0]` of each lane its work-item id, `64 * w + l`,
-as `State.entry` makes them; a wave has no register with its own number, so the listings that branch on it bring the
+listing in [`../asm/`](../asm/), and [`../tests/asmcheck.py`](../tests/asmcheck.py) finds them the same. So are the
+lists of the listings of one instruction each ([`../asm/u-*.s`](../asm/)), made as a kernel's list is. Every wave runs
+the same code. `s[6]` holds the number of its work-group and `v[0]` of each lane its work-item id, `64 * w + l`, as
+`State.entry` makes them; a wave has no register with its own number, so the listings that branch on it bring the
 work-item id of the first lane into a scalar register and compare it. A place is a word in `Kernels` and a byte
 address in `Code`: four bytes to a word, the address in `v[a] v[a + 1]`.
 
@@ -97,13 +101,14 @@ address in `Code`: four bytes to a word, the address in `v[a] v[a + 1]`.
 | File | Declarations | What it holds |
 |---|---|---|
 | `Examples/Kernels` | 33 | The kernels, and the pieces they are made of |
-| `Examples/Code` | 13 | The code of twelve of them, read from the listings in [`../asm/`](../asm/), and `running`, which makes a code a wave's work |
+| `Examples/Code` | 29 | The code of twelve of them and of the sixteen listings of one instruction each, read from the listings in [`../asm/`](../asm/), and `running`, which makes a code a wave's work |
 | `Examples/Checked` | 111 | The measures (`within`, `alike`, `snap`), the launches, and 97 claims about the kernels |
 | `Examples/Compiled` | 48 | Claims about the code of twelve kernels |
 | `Examples/Programs` | 19 | Claims that the code of one wave is the kernel |
 | `Examples/Asks` | 11 | Nine claims about one request put to the memory with scopes |
 | `Examples/Atoms` | 14 | Claims about the atomic operations on words |
 | `Examples/Measures` | 15 | Claims that hold `within`, `alike` and `snap` to it on words that tell them apart |
+| `Examples/Units` | 34 | Two memories and 32 claims about the sixteen listings of one instruction each |
 
 Each claim of `Examples.Checked` runs a kernel on a launch of two waves from a memory that is empty or holds the
 words described, and says what the waves leave. `within ss ts` says every one of `ss` is among `ts`; `alike ss ts`
@@ -161,6 +166,15 @@ as every wave has it and where it finds the write of another wave on its way (`a
 `Examples.Atoms` finds the atomic operations of `Base.Event` on words: `add`, `sub`, `min`, `max`, `swap`,
 `cmpswap`, `and`, `or` and `xor`. `Examples.Measures` holds the measures to it: `within [ [ 1 ] ] [ [ 2 ] ] ≡ false`,
 `alike [ [ 1 ] ] [ [ 1 ], [ 2 ] ] ≡ false`, what `snap` reads, and `vadd` once more through them.
+
+`Examples.Units` runs one wave alone, on the interleaving memory, through a listing of one instruction or of a few of
+one kind, and says which words it leaves at 100 and on, and no others: `u-salu` leaves 28 words, after each of fourteen
+`s_alu` on bits the word it wrote and `scc`; `u-vaddco` leaves 266, the three sums of each of 64 lanes and, between
+them, VCC as each sum left it. The listings, the claims and the lines of the harness all come of
+[`../tests/units.py`](../tests/units.py), where `Ref` says of each instruction what the manual makes it leave, from a
+second reading of the manual beside the model's. The 22 forms that a listing uses are there one at a time;
+`s-endpgm`, `s-barrier`, `v-atomic` and `s-fence` are in the listings of the kernels alone. What the card made of them
+is in [`../DEVICE.md`](../DEVICE.md#5-the-listings-of-one-instruction-each).
 
 ## What is proved
 
@@ -228,6 +242,23 @@ that the code of `Examples.Code` is the code of it (which is `refl`), and is lef
 The checker computes every interleaving, so the cost grows with the fuel: two waves and a fuel a few steps past what
 the kernel needs is what the claims here use. A claim `-ends` says whether every run ended within the fuel; a run that
 has not ended leaves nothing for the claim beside it to see.
+
+## Adding an instruction, one at a time
+
+Each form should have a listing of one instruction, as the 22 have.
+
+1. Add the form to `Insn/Insn`, and what it makes the wave ask to `meaning` in `Exec/Interp`. Teach
+   [`../tests/gfx928.py`](../tests/gfx928.py) the line the tools print for it.
+2. Restate what it does in a lemma of `Theory/Interp`, as `alu-show` does, and change the form in one place in
+   `tests/negative.py`.
+3. Give it a listing. In [`../tests/units.py`](../tests/units.py) a function writes the listing, `Ref.step` says what
+   the manual makes each instruction leave, and an entry of `UNITS` names the lanes at work and the memory at the
+   start. `python -I units.py --write` puts the listing in [`../asm/`](../asm/), its line in
+   [`../tests/device/units.args`](../tests/device/units.args) and its launch in `units.batch`.
+4. Put its list in `Examples/Code` as a kernel's (step 2 of [above](#adding-a-kernel)), and the two claims that
+   `claim` and `ends` in `units.py` make in `Examples/Units`, with the name of the list in its `use` line. Then
+   `python -I units.py` and `python -I -B asmcheck.py` say whether the tree holds what they should.
+5. On a machine with a card, `sh run.sh` runs it ([`../tests/device/`](../tests/device/README.md)).
 
 ## What this page does not say
 

@@ -1,0 +1,85 @@
+384 threads, 16512 words, 0 places not written
+v0 the work-item id in the block, the lane its low six bits, s6 the block's number: 0 of 384 otherwise
+v0       128 values, 0 to 127
+lane     64 values, 0 to 63
+s0       0 x 384
+s1       0x80000000 x 384
+s2       0 x 384
+s3       0xea4fac x 384
+s4       0xe4c00000 x 384
+s5       32673 x 384
+s6       0 x 128, 1 x 128, 2 x 128
+s7       0 x 384
+s8       0x5a000008 x 384
+s9       0x5a000009 x 384
+s10      0x5a00000a x 384
+s11      0x5a00000b x 384
+s12      0x5a00000c x 384
+s13      0x5a00000d x 384
+s14      0x5a00000e x 384
+s15      0x5a00000f x 384
+s16      0x5a000010 x 384
+s17      0x5a000011 x 384
+s18      0x5a000012 x 384
+s19      0x5a000013 x 384
+s20      0x5a000014 x 384
+s21      0x5a000015 x 384
+s22      0x5a000016 x 384
+s23      0x5a000017 x 384
+s24      0x5a000018 x 384
+s25      0x5a000019 x 384
+s26      0x5a00001a x 384
+s27      0x5a00001b x 384
+s28      0x5a00001c x 384
+s29      0x5a00001d x 384
+s30      0x5a00001e x 384
+s31      0x5a00001f x 384
+v1       128 values, 4160 to 4287
+v2       128 values, 8256 to 8383
+v3       128 values, 12352 to 12479
+v4       128 values, 16448 to 16575
+exec_lo  0xffffffff x 384
+exec_hi  0xffffffff x 384
+vcc_lo   0xffffffff x 384
+vcc_hi   0xffffffff x 384
+scc      0 x 384
+what `dirty` left, in threads:
+  s0       0 of 384
+  s1       0 of 384
+  s2       0 of 384
+  s3       0 of 384
+  s4       0 of 384
+  s5       0 of 384
+  s6       0 of 384
+  s7       0 of 384
+  s8       384 of 384
+  s9       384 of 384
+  s10      384 of 384
+  s11      384 of 384
+  s12      384 of 384
+  s13      384 of 384
+  s14      384 of 384
+  s15      384 of 384
+  s16      384 of 384
+  s17      384 of 384
+  s18      384 of 384
+  s19      384 of 384
+  s20      384 of 384
+  s21      384 of 384
+  s22      384 of 384
+  s23      384 of 384
+  s24      384 of 384
+  s25      384 of 384
+  s26      384 of 384
+  s27      384 of 384
+  s28      384 of 384
+  s29      384 of 384
+  s30      384 of 384
+  s31      384 of 384
+  v1       384 of 384
+  v2       384 of 384
+  v3       384 of 384
+  v4       384 of 384
+  vcc_lo   384 of 384
+  vcc_hi   384 of 384
+  scc      0 of 384

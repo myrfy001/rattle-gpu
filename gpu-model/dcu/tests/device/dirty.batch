@@ -1,0 +1,30 @@
+# The listings of the model on the card again, each launched right after `dirty`, with nothing of the runtime between:
+# the registers a launch does not set hold then what `dirty` left, VCC all ones among them, and not what the runtime's
+# kernels happened to leave. A kernel that read a register before writing it would leave something the model does not
+# allow, which says it there. The words at the start are in place before `dirty` comes, which writes no memory. The
+# lines are those of `listings.batch`.
+dirty dirty 4096 256 - 0 1 1
+vadd vadd 1 128 after:dirty:0=1,1=2,64=65,65=66,200=10,201=20,264=650,265=660 100 1
+expect [11, 22]
+vadd vadd 1 128 after:dirty:0=1,1=2,64=65,65=66,200=10,201=20,264=650,265=660 164 1
+expect [715, 726]
+sb sb 1 128 after:dirty:- 2 3000
+expect [1, 0] | [0, 1] | [1, 1] | [0, 0]
+lds-sum lds_sum 1 128 after:dirty:300=1,301=1 500 100
+expect [2]
+count count 1 128 after:dirty:- 600 3000
+expect [2]
+count-racy count_racy 1 128 after:dirty:- 600 3000
+expect [1] | [2]
+plain plain 1 128 after:dirty:- 0 100
+expect [1]
+fetch fetch 1 128 after:dirty:- 10 3000
+expect [0, 1] | [1, 0]
+least least 1 128 after:dirty:- 800 3000
+expect [2]
+twice twice 1 128 after:dirty:- 800 3000
+expect [1, 0]
+offset offset 1 128 after:dirty:- 800 3000
+expect [0, 2]
+own own 1 64 after:dirty:- 1 3000
+expect [0, 1] | [0, 0] | [1, 1] | [1, 0]

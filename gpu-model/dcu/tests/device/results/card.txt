@@ -1,0 +1,170 @@
+== listings.batch
+    [11, 22] x 1 within
+vadd: [11, 22] within
+    [715, 726] x 1 within
+vadd: [715, 726] within
+    [0, 1] x 39 within
+    [1, 1] x 2961 within
+    [1, 0] was not seen
+    [0, 0] was not seen
+sb:  within
+    [2] x 100 within
+lds-sum: [2] within
+    [2] x 3000 within
+count: [2] within
+    [2] x 3000 within
+    [1] was not seen
+count-racy: [2] within
+    [1] x 100 within
+plain: [1] within
+    [0, 1] x 3000 within
+    [1, 0] was not seen
+fetch: [0, 1] within
+    [2] x 3000 within
+least: [2] within
+    [1, 0] x 3000 within
+twice: [1, 0] within
+    [0, 2] x 3000 within
+offset: [0, 2] within
+    [0, 0] x 3000 within
+    [0, 1] was not seen
+    [1, 1] was not seen
+    [1, 0] was not seen
+own: [0, 0] within
+== dirty.batch
+    [0] x 1
+dirty: [0]
+    [11, 22] x 1 within
+vadd: [11, 22] within
+    [715, 726] x 1 within
+vadd: [715, 726] within
+    [0, 1] x 59 within
+    [1, 1] x 2941 within
+    [1, 0] was not seen
+    [0, 0] was not seen
+sb:  within
+    [2] x 100 within
+lds-sum: [2] within
+    [2] x 3000 within
+count: [2] within
+    [2] x 3000 within
+    [1] was not seen
+count-racy: [2] within
+    [1] x 100 within
+plain: [1] within
+    [0, 1] x 3000 within
+    [1, 0] was not seen
+fetch: [0, 1] within
+    [2] x 3000 within
+least: [2] within
+    [1, 0] x 3000 within
+twice: [1, 0] within
+    [0, 2] x 3000 within
+offset: [0, 2] within
+    [0, 0] x 3000 within
+    [0, 1] was not seen
+    [1, 1] was not seen
+    [1, 0] was not seen
+own: [0, 0] within
+== probes.batch
+    [0] x 1
+dirty: [0]
+    [0, 0, 0, 2147483648, 0, 15355820, 3837788160, 32673, 0, 0, 1509949448, 1509949449, 1509949450, 1509949451, 1509949452, 1509949453, 1509949454, 1509949455, 1... x 5
+entry: [0, 0, 0, 2147483648, 0, 15355820, 3837788160, 32673, 0, 0, 1509949448, 1509949449, 1509949450, 1509949451, 1509949452, 1509949453, 1509949454, 1509949455, 1...
+    [0, 0, 0, 2147483648, 0, 15355820, 3837788160, 32673, 0, 0, 1509949448, 1509949449, 1509949450, 1509949451, 1509949452, 1509949453, 1509949454, 1509949455, 1... x 5
+entry100: [0, 0, 0, 2147483648, 0, 15355820, 3837788160, 32673, 0, 0, 1509949448, 1509949449, 1509949450, 1509949451, 1509949452, 1509949453, 1509949454, 1509949455, 1...
+== units.batch
+    [1, 1, 2147483681, 1, 2147483680, 1, 2147483648, 1, 0, 0, 66, 1, 1073741824, 1, 3221225472, 1, 2147483649, 1, 0, 0, 0, 0, 4294967295, 1, 2, 1, 0, 0] x 100 within
+u-salu: [1, 1, 2147483681, 1, 2147483680, 1, 2147483648, 1, 0, 0, 66, 1, 1073741824, 1, 3221225472, 1, 2147483649, 1, 0, 0, 0, 0, 4294967295, 1, 2, 1, 0, 0] within
+    [1, 1, 3, 0, 2, 0, 1, 3, 0, 4294967294, 1, 4294967295, 1, 0, 1, 0, 4294967290, 0, 4294967294, 0, 1, 1, 3, 0] x 100 within
+u-sadd: [1, 1, 3, 0, 2, 0, 1, 3, 0, 4294967294, 1, 4294967295, 1, 0, 1, 0, 4294967290, 0, 4294967294, 0, 1, 1, 3, 0] within
+    [1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1] x 100 within
+u-scmp: [1, 0, 1, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 1, 1, 1, 1] within
+    [1, 2, 1, 2, 1, 2, 1, 2, 2, 1, 1, 2, 4] x 100 within
+u-cbranch: [1, 2, 1, 2, 1, 2, 1, 2, 2, 1, 1, 2, 4] within
+    [1, 255, 0, 15, 0, 1, 255, 0, 240, 0, 0, 255, 0, 0, 0, 1, 255, 0, 255, 0, 1, 3, 0, 2, 0] x 100 within
+u-savexec: [1, 255, 0, 15, 0, 1, 255, 0, 240, 0, 0, 255, 0, 0, 0, 1, 255, 0, 255, 0, 1, 3, 0, 2, 0] within
+    [4294967248, 4294967249, 4294967250, 4294967251, 4294967252, 4294967253, 4294967254, 4294967255, 4294967256, 4294967257, 4294967258, 4294967259, 4294967260, ... x 100 within
+u-vaddco: [4294967248, 4294967249, 4294967250, 4294967251, 4294967252, 4294967253, 4294967254, 4294967255, 4294967256, 4294967257, 4294967258, 4294967259, 4294967260, ... within
+    [15, 0, 255, 0, 32, 0, 255, 0, 0, 0, 255, 0, 255, 0, 255, 0, 192, 0, 255, 0, 15, 0, 15, 0, 32, 0, 32, 0] x 100 within
+u-vcmp: [15, 0, 255, 0, 32, 0, 255, 0, 0, 0, 255, 0, 255, 0, 255, 0, 192, 0, 255, 0, 15, 0, 15, 0, 32, 0, 32, 0] within
+    [572662306, 572662306, 572662306, 572662306, 286331153, 286331153, 286331153, 286331153, 1, 1, 1, 1, 0, 0, 0, 0, 286331153, 286331153, 286331153, 286331153, ... x 100 within
+u-cndmask: [572662306, 572662306, 572662306, 572662306, 286331153, 286331153, 286331153, 286331153, 1, 1, 1, 1, 0, 0, 0, 0, 286331153, 286331153, 286331153, 286331153, ... within
+    [0, 1, 2, 3, 4, 5, 6, 7, 64, 65, 66, 67, 68, 69, 70, 71, 63, 62, 61, 60, 59, 58, 57, 56, 63, 62, 61, 60, 59, 58, 57, 56, 4294967233, 4294967234, 4294967235, ... x 100 within
+u-valu: [0, 1, 2, 3, 4, 5, 6, 7, 64, 65, 66, 67, 68, 69, 70, 71, 63, 62, 61, 60, 59, 58, 57, 56, 63, 62, 61, 60, 59, 58, 57, 56, 4294967233, 4294967234, 4294967235, ... within
+    [2309737967, 19088743, 2309737967, 19088743, 2309737967, 19088743, 1, 0] x 100 within
+u-smov64: [2309737967, 19088743, 2309737967, 19088743, 2309737967, 19088743, 1, 0] within
+    [101] x 100 within
+u-waitcnt: [101] within
+    [7] x 100 within
+u-nop: [7] within
+    [305419896, 3735928559] x 100 within
+u-sload: [305419896, 3735928559] within
+    [1016, 1000, 1000] x 100 within
+u-readfirst: [1016, 1000, 1000] within
+== hip.batch
+    [11, 22] x 1 within
+vadd-hip: [11, 22] within
+    [715, 726] x 1 within
+vadd-hip2: [715, 726] within
+    [1, 1] x 3000 within
+    [1, 0] was not seen
+    [0, 1] was not seen
+    [0, 0] was not seen
+sb-hip: [1, 1] within
+    [2] x 100 within
+lds-sum-hip: [2] within
+    [2] x 3000 within
+count-hip: [2] within
+    [2] x 3000 within
+    [1] was not seen
+count-racy-hip: [2] within
+    [1] x 100 within
+plain-hip: [1] within
+    [0, 1] x 38 within
+    [1, 0] x 2962 within
+fetch-hip:  within
+    [2] x 3000 within
+least-hip: [2] within
+    [1, 0] x 3000 within
+twice-hip: [1, 0] within
+    [0, 2] x 3000 within
+offset-hip: [0, 2] within
+    [0, 0] x 3000 within
+    [0, 1] was not seen
+    [1, 1] was not seen
+    [1, 0] was not seen
+own-hip: [0, 0] within
+    [0] x 1
+dirty: [0]
+    [11, 22] x 1 within
+vadd-hipd: [11, 22] within
+    [1, 1] x 3000 within
+    [1, 0] was not seen
+    [0, 1] was not seen
+    [0, 0] was not seen
+sb-hipd: [1, 1] within
+    [2] x 100 within
+lds-sum-hipd: [2] within
+    [2] x 3000 within
+count-hipd: [2] within
+    [2] x 3000 within
+    [1] was not seen
+count-racy-hipd: [2] within
+    [1] x 100 within
+plain-hipd: [1] within
+    [0, 1] x 60 within
+    [1, 0] x 2940 within
+fetch-hipd:  within
+    [2] x 3000 within
+least-hipd: [2] within
+    [1, 0] x 3000 within
+twice-hipd: [1, 0] within
+    [0, 2] x 3000 within
+offset-hipd: [0, 2] within
+    [0, 0] x 3000 within
+    [0, 1] was not seen
+    [1, 1] was not seen
+    [1, 0] was not seen
+own-hipd: [0, 0] within
+66 kernel(s) run, 0 in error, 0 outside what the model allows

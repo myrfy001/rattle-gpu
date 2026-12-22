@@ -1,0 +1,7 @@
+# The listings of one instruction each whose `OUTSIDE` on the card is the finding, in a batch apart from the count
+# of the run (`apart.sh`), as `waits.batch` is: the model allows the line after `expect`, and the card leaves
+# another, for the reason said here.
+# u-spaths: the scalar data cache of the card keeps what a line held when the scalar path first read it, and the
+# stores of the wave do not change it (DEVICE.md, section 8).
+u-spaths u_spaths 1 64 2=305419896,3=3735928559 100 100 9
+expect [305419896, 3735928559, 305419896, 3735928559, 3405691582, 195936478, 0, 0, 3405691582]

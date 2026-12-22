@@ -1,0 +1,18 @@
+257 instruction lines: 218 taken (84.8%), 39 refused
+refused, by what the line lacks:
+      17  64-bit operands, or a carry, a compare or a mask in an SGPR pair
+      10  an SGPR pair as the base of a global access
+       6  the flat, buffer and scratch spaces
+       4  other
+       2  a width other than one word
+refused, by mnemonic, most first:
+      12  s_or_b64
+       7  global_store_dword: 3 operands, where the model's instruction takes 2
+       4  flat_store_dword
+       4  ds_add_u32: an atomic that keeps no result
+       3  global_load_dword: 3 operands, where the model's instruction takes 2
+       3  ds_read_b64
+       2  flat_load_dword
+       2  global_store_dwordx2
+       1  v_lshlrev_b64
+       1  ds_write_b64

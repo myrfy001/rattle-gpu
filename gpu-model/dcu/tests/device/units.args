@@ -1,0 +1,19 @@
+# The listings of one instruction each, with the lanes at work in a wave and the numbers the {...} of a listing
+# stand for, as `tests/units.py` makes them. `build.sh` makes a code object of each.
+u-salu --lanes 1 --set out=100
+u-sadd --lanes 1 --set out=100
+u-scmp --lanes 1 --set out=100
+u-cbranch --lanes 1 --set out=100
+u-savexec --lanes 8 --set out=100
+u-vaddco --set out=100
+u-vcmp --lanes 8 --set out=100
+u-cndmask --lanes 8 --set out=100
+u-valu --lanes 8 --set out=100
+u-smov64 --lanes 1 --set out=100
+u-waitcnt --lanes 1 --no-wait --set out=100
+u-nop --lanes 1 --set out=100
+u-sload --lanes 1 --set out=100
+u-spaths --lanes 1 --set out=100
+u-readfirst --lanes 48 --set out=100
+# Not on the card: u-vandn, which the assembler of DTK 26.04 takes neither `v_andn1_b32` nor `v_andn2_b32` on
+# gfx928.

@@ -1,0 +1,78 @@
+== waits.batch
+    [0] x 1
+dirty: [0]
+    [65094, 65094] x 100 OUTSIDE
+    [11, 22] was not seen
+nowait-vadd: [65094, 65094] OUTSIDE
+    [44899, 44900] x 100 OUTSIDE
+    [11, 22] was not seen
+nowait-vadd: [44899, 44900] OUTSIDE
+    [4, 0] x 100 OUTSIDE
+    [1, 0] was not seen
+    [0, 1] was not seen
+    [1, 1] was not seen
+    [0, 0] was not seen
+nowait-sb: [4, 0] OUTSIDE
+    [4, 0] x 100 OUTSIDE
+    [1, 0] was not seen
+    [0, 1] was not seen
+    [1, 1] was not seen
+    [0, 0] was not seen
+nowait-sb: [4, 0] OUTSIDE
+    [0] x 100 OUTSIDE
+    [2] was not seen
+nowait-lds-sum: [0] OUTSIDE
+    [16512] x 100 OUTSIDE
+    [2] was not seen
+nowait-lds-sum: [16512] OUTSIDE
+    [2] x 100 within
+nowait-count: [2] within
+    [2] x 100 within
+nowait-count: [2] within
+    [2] x 100 within
+    [1] was not seen
+nowait-count-racy: [2] within
+    [2] x 100 within
+    [1] was not seen
+nowait-count-racy: [2] within
+    [1] x 100 within
+nowait-plain: [1] within
+    [1] x 100 within
+nowait-plain: [1] within
+    [0, 1] x 100 within
+    [1, 0] was not seen
+nowait-fetch: [0, 1] within
+    [0, 1] x 100 within
+    [1, 0] was not seen
+nowait-fetch: [0, 1] within
+    [2] x 100 within
+nowait-least: [2] within
+    [2] x 100 within
+nowait-least: [2] within
+    [0, 1] x 100 OUTSIDE
+    [1, 0] was not seen
+nowait-twice: [0, 1] OUTSIDE
+    [0, 1] x 100 OUTSIDE
+    [1, 0] was not seen
+nowait-twice: [0, 1] OUTSIDE
+    [0, 2] x 100 within
+nowait-offset: [0, 2] within
+    [0, 2] x 100 within
+nowait-offset: [0, 2] within
+    [32547, 32547] x 100 OUTSIDE
+    [0, 1] was not seen
+    [0, 0] was not seen
+    [1, 1] was not seen
+    [1, 0] was not seen
+nowait-own: [32547, 32547] OUTSIDE
+    [12352, 12353] x 100 OUTSIDE
+    [0, 1] was not seen
+    [0, 0] was not seen
+    [1, 1] was not seen
+    [1, 0] was not seen
+nowait-own: [12352, 12353] OUTSIDE
+== paths.batch
+    [305419896, 3735928559, 305419896, 3735928559, 305419896, 3735928559, 0, 0, 3405691582] x 100 OUTSIDE
+    [305419896, 3735928559, 305419896, 3735928559, 3405691582, 195936478, 0, 0, 3405691582] was not seen
+u-spaths: [305419896, 3735928559, 305419896, 3735928559, 305419896, 3735928559, 0, 0, 3405691582] OUTSIDE
+24 kernel(s) run, 0 in error, 11 outside what the model allows

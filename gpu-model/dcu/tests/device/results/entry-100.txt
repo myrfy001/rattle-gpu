@@ -1,0 +1,85 @@
+300 threads, 16512 words, 84 places not written
+v0 the work-item id in the block, the lane its low six bits, s6 the block's number: 0 of 300 otherwise
+v0       100 values, 0 to 99
+lane     64 values, 0 to 63
+s0       0 x 300
+s1       0x80000000 x 300
+s2       0 x 300
+s3       0xea4fac x 300
+s4       0xe4c00000 x 300
+s5       32673 x 300
+s6       0 x 100, 1 x 100, 2 x 100
+s7       0 x 300
+s8       0x5a000008 x 300
+s9       0x5a000009 x 300
+s10      0x5a00000a x 300
+s11      0x5a00000b x 300
+s12      0x5a00000c x 300
+s13      0x5a00000d x 300
+s14      0x5a00000e x 300
+s15      0x5a00000f x 300
+s16      0x5a000010 x 300
+s17      0x5a000011 x 300
+s18      0x5a000012 x 300
+s19      0x5a000013 x 300
+s20      0x5a000014 x 300
+s21      0x5a000015 x 300
+s22      0x5a000016 x 300
+s23      0x5a000017 x 300
+s24      0x5a000018 x 300
+s25      0x5a000019 x 300
+s26      0x5a00001a x 300
+s27      0x5a00001b x 300
+s28      0x5a00001c x 300
+s29      0x5a00001d x 300
+s30      0x5a00001e x 300
+s31      0x5a00001f x 300
+v1       100 values, 4160 to 4259
+v2       100 values, 8256 to 8355
+v3       100 values, 12352 to 12451
+v4       100 values, 16448 to 16547
+exec_lo  0xffffffff x 300
+exec_hi  15 x 108, 0xffffffff x 192
+vcc_lo   0xffffffff x 300
+vcc_hi   0xffffffff x 300
+scc      0 x 300
+what `dirty` left, in threads:
+  s0       0 of 300
+  s1       0 of 300
+  s2       0 of 300
+  s3       0 of 300
+  s4       0 of 300
+  s5       0 of 300
+  s6       0 of 300
+  s7       0 of 300
+  s8       300 of 300
+  s9       300 of 300
+  s10      300 of 300
+  s11      300 of 300
+  s12      300 of 300
+  s13      300 of 300
+  s14      300 of 300
+  s15      300 of 300
+  s16      300 of 300
+  s17      300 of 300
+  s18      300 of 300
+  s19      300 of 300
+  s20      300 of 300
+  s21      300 of 300
+  s22      300 of 300
+  s23      300 of 300
+  s24      300 of 300
+  s25      300 of 300
+  s26      300 of 300
+  s27      300 of 300
+  s28      300 of 300
+  s29      300 of 300
+  s30      300 of 300
+  s31      300 of 300
+  v1       300 of 300
+  v2       300 of 300
+  v3       300 of 300
+  v4       300 of 300
+  vcc_lo   300 of 300
+  vcc_hi   300 of 300
+  scc      0 of 300

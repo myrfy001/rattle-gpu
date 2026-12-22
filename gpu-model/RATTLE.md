@@ -17,14 +17,16 @@ AnTT model of the instructions a wave runs, of two memories, and of how the wave
 theorems that relate a code to a kernel written as an AnTT function. It is aimed at the K500SM and its instruction set,
 gfx928: the names and the operands of the instructions are what the tools of DTK print, what each does was read from
 AMD's ISA manual for CDNA2, and the registers a wave enters with are as the code object of gfx928 has them
-([`SOURCES.md`](dcu/SOURCES.md)). It has not been compared with a device. Between it and Rattle there is nothing:
+([`SOURCES.md`](dcu/SOURCES.md)). It has been compared with a device as far as a test goes: the listings, the
+compiler's code for the same kernels and the listings of one instruction each were run on a K500SM and, where the count
+is made, left what the model allows ([`DEVICE.md`](dcu/DEVICE.md)). Between it and Rattle there is nothing:
 
 - no way to write a kernel in Rattle;
 - no compiler, verified or not, from Rattle to DCU code that anything here has looked at;
 - no statement in Rattle's program logic of what a launch of many waves does;
 - nothing on the host side: no model of launching a kernel, of waiting for it, or of how the device's memory meets
   the host's;
-- no floating point in the model, no kernel arguments in it, and nothing of it compiled with DTK or run on a device.
+- no floating point in the model, and no kernel arguments in it.
 
 ## Three routes
 
@@ -58,8 +60,9 @@ What it needs beyond `Dcu`:
 3. A relation between Rattle's heap and the model's memory: a slice of words in a Rattle proof, and the same words
    at places in `Dcu.Memory.Mem`, under a fence of system scope.
 4. On the device side, that the code put into the code object is the code in `Examples/Code`: the listing assembled
-   by the tools of DTK, and the code object read back beside it. Trusted. Nothing here was assembled: the listings
-   were written by hand in the syntax the tools print.
+   by the tools of DTK, and the code object read back beside it. Trusted. The listings were written by hand in the
+   syntax the tools print, and were assembled for a run on a card wrapped by
+   [`dcu/tests/device/gen.py`](dcu/tests/device/gen.py), not as they stand.
 
 This route verifies nothing about how the kernel was written. It verifies that one kernel, at one place in one code
 object, is what its AnTT specification says, for every launch.
@@ -73,10 +76,11 @@ after the fact, for the code object that came out: **translation validation**.
 - **The specification** is the kernel function's MIR semantics, read as an AnTT function of one work-item: what the
   `i`-th lane reads, computes and writes.
 - **The code** is the code object's, read back into the instructions of `Dcu.Insn`. The instruction set is the
-  integer instructions of gfx928 as far as the model goes. Of the 30,981 instruction lines of the gfx928
-  disassembly there was at hand, the model reads 64.9 % and refuses the rest by name
-  ([`SOURCES.md`, section 6](dcu/SOURCES.md#6-the-census)): operands of 64 bits, loads and stores of more than one
-  word, and floating point are most of what it lacks, and what a compiler for DTK makes of a kernel has most of it.
+   integer instructions of gfx928 as far as the model goes. Of the 30,981 instruction lines of the gfx928
+   disassembly there was at hand, the model reads 64.9 % and refuses the rest by name, and 84.8 % of what the
+   compiler makes of the model's own eleven kernels written in HIP
+   ([`SOURCES.md`, section 6](dcu/SOURCES.md#6-the-census)): operands of 64 bits, loads and stores of more than one
+   word, and floating point are most of what it lacks, and what a compiler for DTK makes of a kernel has most of it.
 - **The check** is that the code is the specification: by computation where the kernel is small enough, and by a
   theorem at every place and every fuel where it can be had. For a straight-line kernel that is `Theory.Straight`.
   For a kernel with a loop it needs a rule that is not written: find an invariant, show that the code keeps it, and
@@ -121,14 +125,18 @@ device.
 | The relation to Rattle's heap | missing | missing | missing |
 | A concurrent program logic | not needed | not needed | **missing** |
 | The meanings of the instructions | AMD's manual for CDNA2; Hygon publishes none | the same | the same |
-| Compared with a device | **missing** | **missing** | **missing** |
+| Compared with a device | eleven kernels on one card, by test ([`DEVICE.md`](dcu/DEVICE.md)), and 22 forms of the 26 one instruction at a time; the other four, and the memory beyond those kernels: **missing** | the same | the same |
 
 ## An order to go in
 
 1. **Compare the model with the card.** The instructions are read from AMD's manual for CDNA2
-   ([`SOURCES.md`](dcu/SOURCES.md)), the target being the K500SM. What is not done is to see that the card does the
-   same: the kernels compiled with DTK, run on it, beside the model; and what its memory promises, which no document
-   at hand says. Until then every theorem here is about a model of another chip's instructions.
+   ([`SOURCES.md`](dcu/SOURCES.md)), the target being the K500SM. Begun: eleven kernels, by hand and as the compiler
+   makes them, were run on a K500SM beside the model and left what it allows, and 22 forms of the 26 were asked of the
+   card one instruction at a time and left what it allows ([`DEVICE.md`](dcu/DEVICE.md)). Not
+   done: the other four forms one at a time, and `andn`, which the assembler does not take; anything with a loop, with
+   many lanes at work or with an argument; the six places where the card is not as the model, which the model keeps as
+   it is; and what its memory promises, which no document at hand says. Every theorem here is about a model of another
+   chip's instructions, which eleven kernels and fifteen listings of one instruction were tried against.
 2. **Prove what A needs**: `run-*-code` at every place for a straight-line kernel, and that every run of its launch
    ends. [`stated`](dcu/stated/README.md) says what each takes.
 3. **A in Rattle**, for `vadd`: a foreign call whose contract is an AnTT theorem. One kernel, one slice, one proof

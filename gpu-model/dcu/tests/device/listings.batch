@@ -1,0 +1,28 @@
+# The listings of the model on the card. A line a launch: the listing, the kernel's symbol, the grid, the block, the
+# words at the start, the word the report begins at, how many times. The line after says what the model allows the
+# card to leave there, on the memory with scopes (the interleaving memory allows less of some), each line apart by |.
+# `pair` is one block of 128 threads and `solo` one of 64, as in `Examples.Checked`.
+vadd vadd 1 128 0=1,1=2,64=65,65=66,200=10,201=20,264=650,265=660 100 1
+expect [11, 22]
+vadd vadd 1 128 0=1,1=2,64=65,65=66,200=10,201=20,264=650,265=660 164 1
+expect [715, 726]
+sb sb 1 128 - 2 3000
+expect [1, 0] | [0, 1] | [1, 1] | [0, 0]
+lds-sum lds_sum 1 128 300=1,301=1 500 100
+expect [2]
+count count 1 128 - 600 3000
+expect [2]
+count-racy count_racy 1 128 - 600 3000
+expect [1] | [2]
+plain plain 1 128 - 0 100
+expect [1]
+fetch fetch 1 128 - 10 3000
+expect [0, 1] | [1, 0]
+least least 1 128 - 800 3000
+expect [2]
+twice twice 1 128 - 800 3000
+expect [1, 0]
+offset offset 1 128 - 800 3000
+expect [0, 2]
+own own 1 64 - 1 3000
+expect [0, 1] | [0, 0] | [1, 1] | [1, 0]

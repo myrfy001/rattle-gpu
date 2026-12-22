@@ -1,0 +1,53 @@
+# What a card makes of a load that nothing waits for. `build.sh` wraps each listing a second time without the
+# `s_waitcnt` after its loads (`gen.py`, change 5), as the kernel `nowait-NAME` whose symbol is the listing's own,
+# and the lines here launch those as `listings.batch` launches the listings, 100 times each: with the words at the
+# start alone, then each right after `dirty`, when the registers hold what `dirty` left (v1 = 0x1000 + v0 of a thread
+# of the wave before, v2 = 0x2000 + v0, and so on), which a load that has not answered can be seen to leave.
+#
+# The model has a load answer at once, so the `expect` lines are those of the listings and `OUTSIDE` is the finding:
+# the last line of the runner counts it. A card may also make nothing of the missing wait, and then all is `within`.
+dirty dirty 4096 256 - 0 1 1
+nowait-vadd vadd 1 128 0=1,1=2,64=65,65=66,200=10,201=20,264=650,265=660 100 100
+expect [11, 22]
+nowait-vadd vadd 1 128 after:dirty:0=1,1=2,64=65,65=66,200=10,201=20,264=650,265=660 100 100
+expect [11, 22]
+nowait-sb sb 1 128 - 2 100
+expect [1, 0] | [0, 1] | [1, 1] | [0, 0]
+nowait-sb sb 1 128 after:dirty:- 2 100
+expect [1, 0] | [0, 1] | [1, 1] | [0, 0]
+nowait-lds-sum lds_sum 1 128 300=1,301=1 500 100
+expect [2]
+nowait-lds-sum lds_sum 1 128 after:dirty:300=1,301=1 500 100
+expect [2]
+nowait-count count 1 128 - 600 100
+expect [2]
+nowait-count count 1 128 after:dirty:- 600 100
+expect [2]
+nowait-count-racy count_racy 1 128 - 600 100
+expect [1] | [2]
+nowait-count-racy count_racy 1 128 after:dirty:- 600 100
+expect [1] | [2]
+nowait-plain plain 1 128 - 0 100
+expect [1]
+nowait-plain plain 1 128 after:dirty:- 0 100
+expect [1]
+nowait-fetch fetch 1 128 - 10 100
+expect [0, 1] | [1, 0]
+nowait-fetch fetch 1 128 after:dirty:- 10 100
+expect [0, 1] | [1, 0]
+nowait-least least 1 128 - 800 100
+expect [2]
+nowait-least least 1 128 after:dirty:- 800 100
+expect [2]
+nowait-twice twice 1 128 - 800 100
+expect [1, 0]
+nowait-twice twice 1 128 after:dirty:- 800 100
+expect [1, 0]
+nowait-offset offset 1 128 - 800 100
+expect [0, 2]
+nowait-offset offset 1 128 after:dirty:- 800 100
+expect [0, 2]
+nowait-own own 1 64 - 1 100
+expect [0, 1] | [0, 0] | [1, 1] | [1, 0]
+nowait-own own 1 64 after:dirty:- 1 100
+expect [0, 1] | [0, 0] | [1, 1] | [1, 0]

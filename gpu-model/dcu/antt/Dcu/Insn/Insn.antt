@@ -5,14 +5,15 @@
 -- of its instruction with `-` for `_`; `SOURCES.md` says where each is taken from. The syntax is what the tools of
 -- DTK print for kernels that ran on a K500SM, and what an instruction does to words and to `scc`, VCC and EXEC is
 -- what AMD's ISA manual for CDNA2 says of the instruction of that name: Hygon publishes no ISA manual that this work
--- could find, and nothing here was compared with a device. A family of instructions with one meaning is one
--- constructor: `s-alu` the SOP2 instructions on bits (`S_AND_B32` to `S_ASHR_I32`), `v-alu` the integer VOP2 ones,
--- and `v-load-dword`, `v-store-dword` and `v-atomic` the access of one word in device memory and in the share. Left
--- out are floating point; the other forms and modifiers of each instruction (a carry to another pair than VCC, `glc`
--- and `slc`, a width other than one word); `s_add_i32`, `s_sub_u32`, `s_min_u32` and `s_max_u32`, which set `scc`
--- each in its own way; and the matrix instructions `v_mmac_*`. A branch goes to the instruction of an index, where
--- the instruction jumps by a count of words from its label. `Exec` gives each its meaning, as requests of the
--- memory. `tests/gfx928.py` reads a listing into these and refuses all else.
+-- could find. Eleven listings and fifteen of one instruction each ran on a K500SM, as `DEVICE.md` says. A family of
+-- instructions with one meaning is one constructor: `s-alu` the SOP2 instructions on bits (`S_AND_B32` to
+-- `S_ASHR_I32`), `v-alu` the integer VOP2 ones, and `v-load-dword`, `v-store-dword` and `v-atomic` the access of one
+-- word in device memory and in the share. Left out are floating point; the other forms and modifiers of each
+-- instruction (a carry to another pair than VCC, `glc` and `slc`, a width other than one word); `s_add_i32`,
+-- `s_sub_u32`, `s_min_u32` and `s_max_u32`, which set `scc` each in its own way; and the matrix instructions
+-- `v_mmac_*`. A branch goes to the instruction of an index, where the instruction jumps by a count of words from its
+-- label. `Exec` gives each its meaning, as requests of the memory. `tests/gfx928.py` reads a listing into these and
+-- refuses all else.
 use X86.Init.{Bool, Nat}
 use Dcu.Base.Event.{Atom, Scope, Space}
 use Dcu.Base.Word.{Word}

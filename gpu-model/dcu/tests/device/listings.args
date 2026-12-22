@@ -1,0 +1,13 @@
+# The listings of the model, with what gen.py needs of each: the lanes at work in a wave, the bytes of the share,
+# and the numbers the {...} of the listing stand for, as in the claims of `Examples.Checked`.
+vadd --lanes 2 --set a=0 --set b=200 --set c=100
+sb --lanes 1
+lds-sum --lanes 1 --lds 1024 --set src=300 --set out=500
+count --lanes 1 --lds 16 --set out=600
+count-racy --lanes 1 --lds 16 --set out=600
+plain
+fetch --lanes 1 --lds 16 --set out=10
+least --lanes 1 --lds 16 --set out=800
+twice --lanes 1 --lds 16 --set out=800
+offset --lanes 1 --lds 16 --set out=800
+own --lanes 2

@@ -1,0 +1,54 @@
+# The kernels of `kernels.hip` as the compiler of DTK makes them (`obj/hip.co`; `build.sh` compiles it), launched as
+# the listings are, with the same words at the start, and held to the lines the model allows the kernel: those of
+# `listings.batch`. Each kernel takes the address of the word 0 as its one argument, which is what `base` says. The
+# second part launches each right after `dirty`, as `dirty.batch` does with the listings.
+code obj/hip.co base
+vadd-hip vadd 1 128 0=1,1=2,64=65,65=66,200=10,201=20,264=650,265=660 100 1
+expect [11, 22]
+vadd-hip2 vadd 1 128 0=1,1=2,64=65,65=66,200=10,201=20,264=650,265=660 164 1
+expect [715, 726]
+sb-hip sb 1 128 - 2 3000
+expect [1, 0] | [0, 1] | [1, 1] | [0, 0]
+lds-sum-hip lds_sum 1 128 300=1,301=1 500 100
+expect [2]
+count-hip count 1 128 - 600 3000
+expect [2]
+count-racy-hip count_racy 1 128 - 600 3000
+expect [1] | [2]
+plain-hip plain 1 128 - 0 100
+expect [1]
+fetch-hip fetch 1 128 - 10 3000
+expect [0, 1] | [1, 0]
+least-hip least 1 128 - 800 3000
+expect [2]
+twice-hip twice 1 128 - 800 3000
+expect [1, 0]
+offset-hip offset 1 128 - 800 3000
+expect [0, 2]
+own-hip own 1 64 - 1 3000
+expect [0, 1] | [0, 0] | [1, 1] | [1, 0]
+code - noargs
+dirty dirty 4096 256 - 0 1 1
+code obj/hip.co base
+vadd-hipd vadd 1 128 after:dirty:0=1,1=2,64=65,65=66,200=10,201=20,264=650,265=660 100 1
+expect [11, 22]
+sb-hipd sb 1 128 after:dirty:- 2 3000
+expect [1, 0] | [0, 1] | [1, 1] | [0, 0]
+lds-sum-hipd lds_sum 1 128 after:dirty:300=1,301=1 500 100
+expect [2]
+count-hipd count 1 128 after:dirty:- 600 3000
+expect [2]
+count-racy-hipd count_racy 1 128 after:dirty:- 600 3000
+expect [1] | [2]
+plain-hipd plain 1 128 after:dirty:- 0 100
+expect [1]
+fetch-hipd fetch 1 128 after:dirty:- 10 3000
+expect [0, 1] | [1, 0]
+least-hipd least 1 128 after:dirty:- 800 3000
+expect [2]
+twice-hipd twice 1 128 after:dirty:- 800 3000
+expect [1, 0]
+offset-hipd offset 1 128 after:dirty:- 800 3000
+expect [0, 2]
+own-hipd own 1 64 after:dirty:- 1 3000
+expect [0, 1] | [0, 0] | [1, 1] | [1, 0]

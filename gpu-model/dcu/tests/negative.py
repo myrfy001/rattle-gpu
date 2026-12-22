@@ -15,6 +15,10 @@
 # These mutations were chosen by the author of the claims, and are a sample: `auditprobe.py`, beside this file, holds
 # sixteen changes chosen by an audit instead, of which fifteen were noticed by nothing in the first version.
 #
+# A run of the checker that gives no verdict, as one that dies of a fault of its own does, is made again, at most four
+# times; it is never taken for a refusal. A mutation whose run gives none says `NO VERDICT`, and the script ends with
+# `SOMETHING WRONG`.
+#
 # Usage: python -I negative.py            (the checker is `antt` on PATH, or what the variable ANTT names)
 import io, json, os, shutil, subprocess, sys, tempfile
 
@@ -27,6 +31,7 @@ def path(p):
 
 
 KERNELS, CODE, INTERP, STATE = "Examples/Kernels.antt", "Examples/Code.antt", "Exec/Interp.antt", "State/State.antt"
+TRIES = 4  # how many times a run of the checker that gives no verdict is made, at most
 INTER, SCOPED, RUNNING, WAVES, MEM = ("Memory/Interleave.antt", "Memory/Scoped.antt", "Memory/Running.antt",
                                       "Memory/Waves.antt", "Memory/Mem.antt")
 EVENT, CHECKED = "Base/Event.antt", "Examples/Checked.antt"
@@ -687,8 +692,18 @@ mutations = [
 def run(exe, lib):
     # From the folder of the copy, with the copy for the target: as `antt check Dcu` does in the tree, the checker then
     # checks the copy and what it reaches of its mounts, and not each mount whole.
-    p = subprocess.run([exe, "check", "--no-cache", "Dcu"], cwd=lib, env=dict(os.environ, TERM="dumb"), capture_output=True,
-                       text=True, encoding="utf-8", errors="replace")
+    #
+    # A run that ends with another status than 0 to 3, which are the checker's, gave no verdict: it died, of a fault of
+    # its own. It is made again, at most `TRIES` times, and what it gives is the last verdict or the last status. Such
+    # a run is never taken for a refusal: the mutation whose run keeps dying is said so, and counts against the tree.
+    p = None
+    for attempt in range(1, TRIES + 1):
+        p = subprocess.run([exe, "check", "--no-cache", "Dcu"], cwd=lib, env=dict(os.environ, TERM="dumb"),
+                           capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if p.returncode in (0, 1, 2, 3):
+            break
+        print("      no verdict: the checker ended with the status %d%s" % (
+            p.returncode, ", run again" if attempt < TRIES else ", %d times: given up" % TRIES))
     out = [l for l in (p.stdout + p.stderr).splitlines() if l.strip()]
     refused = []
     for l in out:
@@ -733,7 +748,7 @@ def main():
         print("as the tree: exit=%d %s" % (rc, tail(summary)))
         tree_ok = rc == 0
         ok = tree_ok
-        caught_n = 0
+        caught_n, died = 0, 0
         for f, title, edits, expected in mutations:
             text = originals[f]
             for a, b in edits:
@@ -749,14 +764,18 @@ def main():
                 # Caught where a claim or a theorem is refused, and with nothing refused in the file that was changed.
                 caught = (rc != 0 and any(n in names for n in expected)
                           and not any(at == "Dcu/" + f for at, _ in refused))
-                ok = ok and caught
+                if rc not in (0, 1, 2, 3):
+                    died += 1
+                    ok = False
+                else:
+                    ok = ok and caught
                 caught_n = caught_n + (1 if caught else 0)
                 others = [n for n in names if n not in expected]
                 if not caught:
                     print("      refused: %s" % (", ".join(("%s (in the file changed)" % n) if at == "Dcu/" + f else n
                                                            for at, n in refused) or "nothing"))
                 print("%s  %s\n      exit=%d; refused where expected: %s; besides, %d more (computed claims, and what stands on these)" % (
-                    "REFUSED " if caught else "ACCEPTED", title, rc,
+                    "NO VERDICT" if rc not in (0, 1, 2, 3) else "REFUSED " if caught else "ACCEPTED", title, rc,
                     ", ".join([n for n in names if n in expected]) or "none", len(others)))
                 io.open(os.path.join(lib, "Dcu", f), "w", encoding="utf-8", newline="").write(originals[f])
         rc, refused, summary = run(exe, lib)
@@ -765,8 +784,8 @@ def main():
         print("restored: exit=%d %s" % (rc, tail(summary)))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    print("%d of %d mutations refused; the tree%s checks clean" % (
-        caught_n, len(mutations), "" if tree_ok else " does not"))
+    print("%d of %d mutations refused; %d run(s) without a verdict after %d tries; the tree%s checks clean" % (
+        caught_n, len(mutations), died, TRIES, "" if tree_ok else " does not"))
     print("ALL GOOD" if ok else "SOMETHING WRONG")
     return 0 if ok else 1
 

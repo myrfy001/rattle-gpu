@@ -1,0 +1,12 @@
+# The probes by hand, in the memory of the model. A line a launch: the probe, the kernel's symbol, the grid, the
+# block, the words at the start (`-`), the word the report begins at, how many times, how many words.
+#
+# `dirty` writes something in every register a launch may not set, over the whole card, in blocks of 256 threads: the
+# waves of the probe that comes after find what it left wherever they start. The runner's memset before a launch is a
+# kernel too, and so may be a copy, which is why the lines of the probes of the entry say `after:dirty:`: `dirty` is
+# launched again, right before the probe, with nothing of the runtime between. Each probe then reads the registers at
+# its entry, three blocks, 43 words a thread, for the entry of each wave: 128 threads to a block, then 100, for the
+# EXEC of a wave that is not full.
+dirty dirty 4096 256 - 0 1 1
+entry entry 3 128 after:dirty:- 0 5 16512
+entry100 entry100 3 100 after:dirty:- 0 5 16512
